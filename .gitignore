@@ -1,0 +1,16 @@
+# Environment & Secrets
+.env
+backend/.env
+frontend/.env.local
+
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Local JSON data
+backend/data/*.json
+
+# Next.js
+frontend/node_modules/
+frontend/.next/

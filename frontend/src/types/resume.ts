@@ -1,0 +1,131 @@
+export interface JobTemplate {
+  template_id: string;
+  name: string;
+  category: string;
+  title: string;
+  department: string;
+  employment_type: string;
+  location: string;
+  min_experience_years: number;
+  education: string;
+  required_skills: string[];
+  preferred_skills: string[];
+  description: string;
+}
+
+export interface JobPayload {
+  title: string;
+  department: string;
+  employment_type: string;
+  location: string;
+  min_experience_years: number;
+  education: string;
+  required_skills: string[];
+  preferred_skills: string[];
+  description: string;
+  template_used?: string | null;
+}
+
+export interface JobPost extends JobPayload {
+  id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ExperienceEntry {
+  role: string;
+  company: string;
+  duration: string;
+  highlights: string[];
+}
+
+export interface EducationEntry {
+  degree: string;
+  institution: string;
+  year: string;
+}
+
+export interface CandidateProfile {
+  name: string;
+  email?: string | null;
+  phone?: string | null;
+  location?: string | null;
+  summary: string;
+  total_experience_years: number;
+  skills: string[];
+  experience_entries: ExperienceEntry[];
+  education_entries: EducationEntry[];
+}
+
+export interface ScoreBreakdown {
+  overall_score: number;
+  skills_score: number;
+  experience_score: number;
+  role_fit_score: number;
+  verdict: string;
+  matched_required_skills: string[];
+  missing_required_skills: string[];
+  matched_preferred_skills: string[];
+  extra_skills: string[];
+  strengths: string[];
+  gaps: string[];
+  recommendation: string;
+  engine_used: string;
+}
+
+export interface ParseAndScoreResponse {
+  result_id: string;
+  job_id: string;
+  job_title: string;
+  filename: string;
+  raw_text: string;
+  parser_used: string;
+  candidate: CandidateProfile;
+  scoring: ScoreBreakdown;
+  created_at: string;
+}
+
+export interface HealthResponse {
+  status: string;
+  ocria_nano_ready: boolean;
+  local_parser: string;
+  database?: string;
+}
+
+export interface KaggleHealthResponse {
+  reachable: boolean;
+  model?: string | null;
+  detail: string;
+}
+
+export interface BulkRankedMatch {
+  rank: number;
+  result: ParseAndScoreResponse;
+}
+
+export interface BulkFailedFile {
+  filename: string;
+  error: string;
+}
+
+export interface BulkReportSummary {
+  highest_score: number;
+  average_score: number;
+  strong_matches_count: number;
+  top_candidate_name?: string | null;
+  summary_text: string;
+}
+
+export interface BulkReportResponse {
+  report_id: string;
+  job_id: string;
+  job_title: string;
+  total_uploaded: number;
+  total_scored: number;
+  top_n: number;
+  top_matches: BulkRankedMatch[];
+  all_ranked: BulkRankedMatch[];
+  failed_files: BulkFailedFile[];
+  summary: BulkReportSummary;
+  created_at: string;
+}

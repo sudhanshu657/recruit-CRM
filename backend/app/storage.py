@@ -1,0 +1,560 @@
+import json
+import os
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+from dotenv import load_dotenv
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from .models import (
+    CandidateProfile,
+    JobCreateRequest,
+    JobPost,
+    JobTemplate,
+    JobUpdateRequest,
+    ParseAndScoreResponse,
+    ScoreBreakdown,
+)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
+DATA_DIR = BASE_DIR / "data"
+JOBS_FILE = DATA_DIR / "jobs.json"
+RESULTS_FILE = DATA_DIR / "results.json"
+
+_DB_INIT_LOCK = threading.Lock()
+_DB_INITIALIZED = False
+
+JOB_TEMPLATES: List[JobTemplate] = [
+    JobTemplate(
+        template_id="frontend-react",
+        name="Frontend Engineer (React / Next.js)",
+        category="Engineering",
+        title="Frontend Engineer (React / Next.js)",
+        department="Product Engineering",
+        employment_type="Full-time",
+        location="Remote / Hybrid",
+        min_experience_years=2.0,
+        education="Bachelor's in Computer Science or equivalent practical experience",
+        required_skills=["React", "Next.js", "TypeScript", "JavaScript", "HTML", "CSS", "Tailwind CSS", "REST APIs"],
+        preferred_skills=["GraphQL", "Jest", "Playwright", "CI/CD", "Accessibility"],
+        description=(
+            "Build responsive, accessible web applications using React, Next.js, and TypeScript. "
+            "Collaborate closely with product designers and backend engineers to ship fast, intuitive interfaces, "
+            "optimize Core Web Vitals, and maintain clean component architecture."
+        ),
+    ),
+    JobTemplate(
+        template_id="backend-python",
+        name="Backend Engineer (Python / FastAPI)",
+        category="Engineering",
+        title="Backend Engineer (Python / FastAPI)",
+        department="Platform Engineering",
+        employment_type="Full-time",
+        location="Remote",
+        min_experience_years=3.0,
+        education="Bachelor's in Computer Science, Software Engineering, or related field",
+        required_skills=["Python", "FastAPI", "PostgreSQL", "SQL", "REST APIs", "Docker", "Git"],
+        preferred_skills=["Redis", "Celery", "AWS", "Kubernetes", "Pytest"],
+        description=(
+            "Design and maintain scalable Python microservices and APIs using FastAPI. "
+            "Own database schema design, query optimization, authentication flows, background workers, "
+            "and automated testing for reliable production deployments."
+        ),
+    ),
+    JobTemplate(
+        template_id="fullstack-ts-py",
+        name="Full-Stack Developer (Next.js + Python)",
+        category="Engineering",
+        title="Full-Stack Developer (Next.js + Python)",
+        department="Product Engineering",
+        employment_type="Full-time",
+        location="Hybrid",
+        min_experience_years=2.5,
+        education="Bachelor's degree in Computer Science or equivalent",
+        required_skills=["Next.js", "React", "TypeScript", "Python", "FastAPI", "SQL", "Git"],
+        preferred_skills=["Tailwind CSS", "Docker", "PostgreSQL", "LLM APIs", "CI/CD"],
+        description=(
+            "Deliver end-to-end product features spanning modern Next.js frontends and Python/FastAPI backends. "
+            "Translate product requirements into clean data models, API contracts, and polished UI workflows."
+        ),
+    ),
+    JobTemplate(
+        template_id="ai-ml-engineer",
+        name="Applied AI / ML Engineer",
+        category="AI & Data",
+        title="Applied AI / ML Engineer",
+        department="AI Systems",
+        employment_type="Full-time",
+        location="Remote",
+        min_experience_years=2.0,
+        education="Bachelor's or Master's in CS, AI, Data Science, or Mathematics",
+        required_skills=["Python", "PyTorch", "Transformers", "NLP", "LLMs", "FastAPI", "Docker"],
+        preferred_skills=["Hugging Face", "RAG", "LangChain", "ONNX", "Vector Databases", "CUDA"],
+        description=(
+            "Build and evaluate NLP, document parsing, and LLM-powered workflows in production. "
+            "Fine-tune or serve open-weight models, design structured extraction pipelines, "
+            "and benchmark accuracy and latency across real-world datasets."
+        ),
+    ),
+    JobTemplate(
+        template_id="data-analyst",
+        name="Data Analyst (SQL / Python / BI)",
+        category="AI & Data",
+        title="Data Analyst",
+        department="Analytics",
+        employment_type="Full-time",
+        location="Hybrid",
+        min_experience_years=1.5,
+        education="Bachelor's in Statistics, Economics, Data Science, or related field",
+        required_skills=["SQL", "Python", "Pandas", "Excel", "Data Visualization", "Statistics"],
+        preferred_skills=["Power BI", "Tableau", "dbt", "BigQuery", "A/B Testing"],
+        description=(
+            "Analyze product and business metrics to uncover actionable growth insights. "
+            "Write complex SQL queries, automate reporting pipelines in Python, build executive dashboards, "
+            "and partner with stakeholders on experiment design."
+        ),
+    ),
+    JobTemplate(
+        template_id="product-manager",
+        name="Technical Product Manager",
+        category="Product",
+        title="Technical Product Manager",
+        department="Product Management",
+        employment_type="Full-time",
+        location="Remote / Hybrid",
+        min_experience_years=3.0,
+        education="Bachelor's degree in Business, CS, Engineering, or equivalent",
+        required_skills=["Product Strategy", "Roadmapping", "User Research", "Agile", "SQL", "Stakeholder Management"],
+        preferred_skills=["A/B Testing", "Figma", "API Design", "B2B SaaS", "AI Products"],
+        description=(
+            "Own the product roadmap from discovery to launch. Conduct user interviews, write crisp PRDs, "
+            "prioritize engineering backlogs, define success metrics, and drive cross-functional execution."
+        ),
+    ),
+]
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _database_url() -> str:
+    if os.getenv("STORAGE_MODE", "").lower() == "json":
+        return ""
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def storage_backend_info() -> str:
+    return "neon-postgres" if _database_url() else "local-json"
+
+
+def _default_seed_jobs() -> List[JobPost]:
+    now = _utc_now()
+    return [
+        JobPost(
+            id="job-fullstack-01",
+            title="Full-Stack AI Product Engineer",
+            department="Product Engineering",
+            employment_type="Full-time",
+            location="Remote / Hybrid",
+            min_experience_years=2.0,
+            education="Bachelor's in Computer Science or equivalent",
+            required_skills=["Next.js", "React", "TypeScript", "Python", "FastAPI", "REST APIs", "SQL"],
+            preferred_skills=["Tailwind CSS", "Docker", "Hugging Face", "LLMs", "ONNX"],
+            description=(
+                "We are looking for a Full-Stack AI Product Engineer to build intelligent document and workflow products. "
+                "You will craft responsive Next.js + TypeScript interfaces, develop Python/FastAPI microservices, "
+                "and integrate lightweight OCR and LLM scoring pipelines."
+            ),
+            template_used="fullstack-ts-py",
+            created_at=now,
+            updated_at=now,
+        ),
+        JobPost(
+            id="job-backend-py-02",
+            title="Senior Python Backend Engineer",
+            department="Platform Engineering",
+            employment_type="Full-time",
+            location="Remote",
+            min_experience_years=4.0,
+            education="Bachelor's in Computer Science or related field",
+            required_skills=["Python", "FastAPI", "PostgreSQL", "Docker", "REST APIs", "Git", "Pytest"],
+            preferred_skills=["Redis", "Kubernetes", "AWS", "CI/CD"],
+            description=(
+                "Own high-throughput Python backend services, database performance tuning, API security, "
+                "and automated CI/CD testing for our core recruiting platform."
+            ),
+            template_used="backend-python",
+            created_at=now,
+            updated_at=now,
+        ),
+    ]
+
+
+def _ensure_data_dir() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _read_local_jobs() -> List[JobPost]:
+    if not JOBS_FILE.exists():
+        return []
+    raw = json.loads(JOBS_FILE.read_text(encoding="utf-8"))
+    return [JobPost(**item) for item in raw]
+
+
+def _read_local_results() -> List[ParseAndScoreResponse]:
+    if not RESULTS_FILE.exists():
+        return []
+    raw = json.loads(RESULTS_FILE.read_text(encoding="utf-8"))
+    return [ParseAndScoreResponse(**item) for item in raw]
+
+
+def _write_jobs(jobs: List[JobPost]) -> None:
+    _ensure_data_dir()
+    JOBS_FILE.write_text(
+        json.dumps([job.model_dump() for job in jobs], indent=2),
+        encoding="utf-8",
+    )
+
+
+def _seed_initial_jobs_json() -> List[JobPost]:
+    seed = _default_seed_jobs()
+    _write_jobs(seed)
+    return seed
+
+
+def _row_to_job(row: dict) -> JobPost:
+    created = row["created_at"]
+    updated = row["updated_at"]
+    return JobPost(
+        id=row["id"],
+        title=row["title"],
+        department=row["department"],
+        employment_type=row["employment_type"],
+        location=row["location"],
+        min_experience_years=float(row["min_experience_years"]),
+        education=row["education"],
+        required_skills=list(row["required_skills"] or []),
+        preferred_skills=list(row["preferred_skills"] or []),
+        description=row["description"],
+        template_used=row.get("template_used"),
+        created_at=created.isoformat() if isinstance(created, datetime) else str(created),
+        updated_at=updated.isoformat() if isinstance(updated, datetime) else str(updated),
+    )
+
+
+def _row_to_result(row: dict) -> ParseAndScoreResponse:
+    created = row["created_at"]
+    return ParseAndScoreResponse(
+        result_id=row["result_id"],
+        job_id=row["job_id"],
+        job_title=row["job_title"],
+        filename=row["filename"],
+        raw_text=row["raw_text"],
+        parser_used=row["parser_used"],
+        candidate=CandidateProfile(**row["candidate"]),
+        scoring=ScoreBreakdown(**row["scoring"]),
+        created_at=created.isoformat() if isinstance(created, datetime) else str(created),
+    )
+
+
+def _insert_job_row(cur: psycopg.Cursor, job: JobPost) -> None:
+    cur.execute(
+        """
+        INSERT INTO jobs (
+            id, title, department, employment_type, location,
+            min_experience_years, education, required_skills, preferred_skills,
+            description, template_used, created_at, updated_at
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (id) DO NOTHING
+        """,
+        (
+            job.id,
+            job.title,
+            job.department,
+            job.employment_type,
+            job.location,
+            job.min_experience_years,
+            job.education,
+            Jsonb(job.required_skills),
+            Jsonb(job.preferred_skills),
+            job.description,
+            job.template_used,
+            job.created_at,
+            job.updated_at,
+        ),
+    )
+
+
+def _insert_result_row(cur: psycopg.Cursor, item: ParseAndScoreResponse) -> None:
+    cur.execute(
+        """
+        INSERT INTO results (
+            result_id, job_id, job_title, filename, raw_text,
+            parser_used, candidate, scoring, created_at
+        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (result_id) DO NOTHING
+        """,
+        (
+            item.result_id,
+            item.job_id,
+            item.job_title,
+            item.filename,
+            item.raw_text,
+            item.parser_used,
+            Jsonb(item.candidate.model_dump()),
+            Jsonb(item.scoring.model_dump()),
+            item.created_at,
+        ),
+    )
+
+
+def _ensure_db_initialized() -> None:
+    global _DB_INITIALIZED
+    db_url = _database_url()
+    if not db_url or _DB_INITIALIZED:
+        return
+
+    with _DB_INIT_LOCK:
+        if _DB_INITIALIZED:
+            return
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS jobs (
+                        id TEXT PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        department TEXT NOT NULL DEFAULT 'Engineering',
+                        employment_type TEXT NOT NULL DEFAULT 'Full-time',
+                        location TEXT NOT NULL DEFAULT 'Remote / Hybrid',
+                        min_experience_years DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                        education TEXT NOT NULL DEFAULT '',
+                        required_skills JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        preferred_skills JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        description TEXT NOT NULL,
+                        template_used TEXT,
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS results (
+                        result_id TEXT PRIMARY KEY,
+                        job_id TEXT NOT NULL,
+                        job_title TEXT NOT NULL,
+                        filename TEXT NOT NULL,
+                        raw_text TEXT NOT NULL,
+                        parser_used TEXT NOT NULL,
+                        candidate JSONB NOT NULL,
+                        scoring JSONB NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_results_job_created
+                    ON results (job_id, created_at DESC)
+                    """
+                )
+
+                cur.execute("SELECT COUNT(*) FROM jobs")
+                job_count = cur.fetchone()[0]
+                if job_count == 0:
+                    existing_local_jobs = _read_local_jobs()
+                    jobs_to_seed = existing_local_jobs or _default_seed_jobs()
+                    for job in jobs_to_seed:
+                        _insert_job_row(cur, job)
+
+                cur.execute("SELECT COUNT(*) FROM results")
+                result_count = cur.fetchone()[0]
+                if result_count == 0:
+                    for item in _read_local_results():
+                        _insert_result_row(cur, item)
+            conn.commit()
+        _DB_INITIALIZED = True
+
+
+def list_jobs() -> List[JobPost]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM jobs ORDER BY created_at DESC")
+                return [_row_to_job(row) for row in cur.fetchall()]
+
+    _ensure_data_dir()
+    if not JOBS_FILE.exists():
+        return _seed_initial_jobs_json()
+    return _read_local_jobs()
+
+
+def get_job(job_id: str) -> Optional[JobPost]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM jobs WHERE id = %s", (job_id,))
+                row = cur.fetchone()
+                return _row_to_job(row) if row else None
+
+    for job in list_jobs():
+        if job.id == job_id:
+            return job
+    return None
+
+
+def create_job(payload: JobCreateRequest) -> JobPost:
+    now = _utc_now()
+    job = JobPost(
+        id=f"job-{uuid.uuid4().hex[:8]}",
+        **payload.model_dump(),
+        created_at=now,
+        updated_at=now,
+    )
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                _insert_job_row(cur, job)
+            conn.commit()
+        return job
+
+    jobs = list_jobs()
+    jobs.insert(0, job)
+    _write_jobs(jobs)
+    return job
+
+
+def update_job(job_id: str, payload: JobUpdateRequest) -> Optional[JobPost]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        now = _utc_now()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE jobs
+                    SET title = %s,
+                        department = %s,
+                        employment_type = %s,
+                        location = %s,
+                        min_experience_years = %s,
+                        education = %s,
+                        required_skills = %s,
+                        preferred_skills = %s,
+                        description = %s,
+                        template_used = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (
+                        payload.title,
+                        payload.department,
+                        payload.employment_type,
+                        payload.location,
+                        payload.min_experience_years,
+                        payload.education,
+                        Jsonb(payload.required_skills),
+                        Jsonb(payload.preferred_skills),
+                        payload.description,
+                        payload.template_used,
+                        now,
+                        job_id,
+                    ),
+                )
+                row = cur.fetchone()
+            conn.commit()
+            return _row_to_job(row) if row else None
+
+    jobs = list_jobs()
+    for idx, existing in enumerate(jobs):
+        if existing.id == job_id:
+            updated = JobPost(
+                id=existing.id,
+                **payload.model_dump(),
+                created_at=existing.created_at,
+                updated_at=_utc_now(),
+            )
+            jobs[idx] = updated
+            _write_jobs(jobs)
+            return updated
+    return None
+
+
+def delete_job(job_id: str) -> bool:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
+                deleted = cur.rowcount > 0
+            conn.commit()
+            return deleted
+
+    jobs = list_jobs()
+    remaining = [j for j in jobs if j.id != job_id]
+    if len(remaining) == len(jobs):
+        return False
+    _write_jobs(remaining)
+    return True
+
+
+def list_results(job_id: Optional[str] = None) -> List[ParseAndScoreResponse]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                if job_id:
+                    cur.execute(
+                        "SELECT * FROM results WHERE job_id = %s ORDER BY created_at DESC LIMIT 100",
+                        (job_id,),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT * FROM results ORDER BY created_at DESC LIMIT 100"
+                    )
+                return [_row_to_result(row) for row in cur.fetchall()]
+
+    _ensure_data_dir()
+    items = _read_local_results()
+    if job_id:
+        items = [item for item in items if item.job_id == job_id]
+    return items
+
+
+def save_result(result: ParseAndScoreResponse) -> None:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                _insert_result_row(cur, result)
+            conn.commit()
+        return
+
+    items = list_results()
+    items.insert(0, result)
+    trimmed = items[:100]
+    _ensure_data_dir()
+    RESULTS_FILE.write_text(
+        json.dumps([item.model_dump() for item in trimmed], indent=2),
+        encoding="utf-8",
+    )
