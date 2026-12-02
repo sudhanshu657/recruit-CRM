@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { RoleGuard } from "@/components/RoleGuard";
 import {
   downloadAuthenticatedFile,
@@ -513,8 +513,16 @@ function JobResponsesContent() {
 
 export default function JobResponsesPage() {
   return (
-    <RoleGuard allowedRole="recruiter">
-      <JobResponsesContent />
-    </RoleGuard>
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-7xl px-4 py-12 text-center text-sm text-slate-500">
+          Loading responses...
+        </div>
+      }
+    >
+      <RoleGuard allowedRole="recruiter">
+        <JobResponsesContent />
+      </RoleGuard>
+    </Suspense>
   );
 }
