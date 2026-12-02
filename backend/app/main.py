@@ -1,13 +1,21 @@
+import io
 import os
+import re
 import uuid
+import zipfile
 from datetime import datetime, timezone
-from typing import List, Optional
+from pathlib import Path
+from typing import Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 
-from . import resume_parser, scorer, storage
+from . import auth, resume_parser, scorer, storage
 from .models import (
+    ApplicationOut,
+    ApplicationSubmitResponse,
+    AuthResponse,
     BulkFailedFile,
     BulkRankedMatch,
     BulkReportResponse,
@@ -18,7 +26,10 @@ from .models import (
     JobUpdateRequest,
     KaggleHealthRequest,
     KaggleHealthResponse,
+    LoginRequest,
     ParseAndScoreResponse,
+    SignupRequest,
+    UserOut,
 )
 
 app = FastAPI(
@@ -61,23 +72,74 @@ def health():
     }
 
 
+@app.post("/api/auth/signup", response_model=AuthResponse, status_code=201)
+def signup(payload: SignupRequest):
+    clean_email = payload.email.strip().lower()
+    if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", clean_email):
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    if len(re.sub(r"\D", "", payload.phone)) < 7:
+        raise HTTPException(status_code=400, detail="Please enter a valid phone number.")
+    if storage.get_user_auth_by_email(clean_email) is not None:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+
+    pw_hash = auth.hash_password(payload.password)
+    try:
+        user = storage.create_user(
+            full_name=payload.full_name,
+            email=clean_email,
+            phone=payload.phone,
+            role=payload.role,
+            password_hash=pw_hash,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    token = auth.create_access_token(user)
+    return AuthResponse(access_token=token, user=user)
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+def login(payload: LoginRequest):
+    found = storage.get_user_auth_by_email(payload.email)
+    if not found:
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    user, pw_hash = found
+    if not auth.verify_password(payload.password, pw_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+
+    token = auth.create_access_token(user)
+    return AuthResponse(access_token=token, user=user)
+
+
+@app.get("/api/auth/me", response_model=UserOut)
+def auth_me(current_user: UserOut = Depends(auth.get_current_user)):
+    return current_user
+
+
 @app.get("/api/templates", response_model=List[JobTemplate])
-def get_templates():
+def get_templates(_: UserOut = Depends(auth.require_recruiter)):
     return storage.JOB_TEMPLATES
 
 
 @app.get("/api/jobs", response_model=List[JobPost])
-def get_jobs():
+def get_jobs(_: UserOut = Depends(auth.get_current_user)):
     return storage.list_jobs()
 
 
 @app.post("/api/jobs", response_model=JobPost, status_code=201)
-def create_job(payload: JobCreateRequest):
+def create_job(
+    payload: JobCreateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
     return storage.create_job(payload)
 
 
 @app.put("/api/jobs/{job_id}", response_model=JobPost)
-def update_job(job_id: str, payload: JobUpdateRequest):
+def update_job(
+    job_id: str,
+    payload: JobUpdateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
     updated = storage.update_job(job_id, payload)
     if not updated:
         raise HTTPException(status_code=404, detail="Job post not found.")
@@ -85,20 +147,29 @@ def update_job(job_id: str, payload: JobUpdateRequest):
 
 
 @app.delete("/api/jobs/{job_id}")
-def delete_job(job_id: str):
+def delete_job(
+    job_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
     if not storage.delete_job(job_id):
         raise HTTPException(status_code=404, detail="Job post not found.")
     return {"deleted": True, "id": job_id}
 
 
 @app.post("/api/test-kaggle", response_model=KaggleHealthResponse)
-async def test_kaggle(payload: KaggleHealthRequest):
+async def test_kaggle(
+    payload: KaggleHealthRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
     reachable, model, detail = await scorer.test_kaggle_connection(payload.kaggle_url)
     return KaggleHealthResponse(reachable=reachable, model=model, detail=detail)
 
 
 @app.get("/api/results", response_model=List[ParseAndScoreResponse])
-def get_results(job_id: Optional[str] = None):
+def get_results(
+    job_id: Optional[str] = None,
+    _: UserOut = Depends(auth.require_recruiter),
+):
     return storage.list_results(job_id=job_id)
 
 
@@ -161,6 +232,7 @@ async def parse_and_score(
     resume_text: Optional[str] = Form(None),
     kaggle_url: Optional[str] = Form(None),
     engine_mode: str = Form("auto"),
+    _: UserOut = Depends(auth.require_recruiter),
 ):
     job = storage.get_job(job_id)
     if not job:
@@ -263,6 +335,7 @@ async def bulk_parse_and_score(
     kaggle_url: Optional[str] = Form(None),
     engine_mode: str = Form("auto"),
     top_n: int = Form(3),
+    _: UserOut = Depends(auth.require_recruiter),
 ):
     job = storage.get_job(job_id)
     if not job:
@@ -305,4 +378,136 @@ async def bulk_parse_and_score(
         failed_files=failed_files,
         total_uploaded=len(files),
         top_n=top_n,
+    )
+
+
+def _safe_filename(name: str, fallback: str = "file") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name or fallback).name).strip("._")
+    return cleaned or fallback
+
+
+@app.get("/api/applications/counts", response_model=Dict[str, int])
+def get_application_counts(_: UserOut = Depends(auth.require_recruiter)):
+    return storage.get_application_counts()
+
+
+@app.get("/api/jobs/{job_id}/applications", response_model=List[ApplicationOut])
+def get_job_applications(
+    job_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job post not found.")
+    return storage.list_applications_for_job(job_id)
+
+
+@app.post("/api/jobs/{job_id}/apply", response_model=ApplicationSubmitResponse, status_code=201)
+async def apply_to_job(
+    job_id: str,
+    full_name: str = Form(...),
+    email: str = Form(...),
+    phone: str = Form(...),
+    location: str = Form(""),
+    experience_years: float = Form(0.0),
+    portfolio_url: str = Form(""),
+    cover_note: str = Form(""),
+    resume: UploadFile = File(...),
+    _: UserOut = Depends(auth.get_current_user),
+):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Selected job post was not found.")
+
+    if not full_name.strip() or not email.strip() or not phone.strip():
+        raise HTTPException(status_code=400, detail="Full name, email, and phone are required.")
+
+    raw_bytes = await resume.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded resume file is empty.")
+
+    filename = resume.filename or "resume.pdf"
+    content_type = resume.content_type or "application/octet-stream"
+
+    extracted_text: Optional[str] = None
+    scoring = None
+    try:
+        extracted_text, _ = resume_parser.extract_resume_text(filename, raw_bytes)
+        if extracted_text and len(extracted_text.strip()) >= 20:
+            _, scoring = scorer.score_locally(extracted_text, job)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception:
+        # Keep the application submission successful even if OCR extraction encounters an edge case
+        extracted_text = None
+        scoring = None
+
+    application = storage.save_application(
+        job=job,
+        full_name=full_name,
+        email=email,
+        phone=phone,
+        location=location,
+        experience_years=experience_years,
+        portfolio_url=portfolio_url,
+        cover_note=cover_note,
+        resume_filename=filename,
+        resume_content_type=content_type,
+        resume_bytes=raw_bytes,
+        scoring=scoring,
+        extracted_text=extracted_text,
+    )
+    return ApplicationSubmitResponse(
+        application=application,
+        message=f"Application submitted successfully for {job.title}.",
+    )
+
+
+@app.get("/api/applications/{app_id}/resume")
+def download_application_resume(
+    app_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    found = storage.get_application_resume(app_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Applicant resume not found.")
+    filename, content_type, raw_bytes = found
+    safe_name = _safe_filename(filename, "resume.pdf")
+    return Response(
+        content=raw_bytes,
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
+
+
+@app.get("/api/jobs/{job_id}/applications/download-all")
+def download_all_job_resumes(
+    job_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job post not found.")
+
+    resumes = storage.list_application_resumes_for_job(job_id)
+    if not resumes:
+        raise HTTPException(status_code=404, detail="No applicant resumes found for this job.")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        used_names = set()
+        for idx, (full_name, orig_name, raw_bytes) in enumerate(resumes, start=1):
+            candidate_slug = _safe_filename(full_name, f"candidate_{idx}")
+            file_slug = _safe_filename(orig_name, "resume.pdf")
+            entry_name = f"{idx:02d}_{candidate_slug}_{file_slug}"
+            while entry_name in used_names:
+                entry_name = f"{idx:02d}_{uuid.uuid4().hex[:4]}_{file_slug}"
+            used_names.add(entry_name)
+            zf.writestr(entry_name, raw_bytes)
+
+    zip_slug = _safe_filename(job.title, job.id)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{zip_slug}_resumes.zip"'},
     )

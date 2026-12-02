@@ -1,14 +1,48 @@
 import type {
+  ApplicationOut,
+  ApplicationSubmitResponse,
+  AuthResponse,
   BulkReportResponse,
   HealthResponse,
   JobPayload,
   JobPost,
   JobTemplate,
   KaggleHealthResponse,
+  LoginPayload,
   ParseAndScoreResponse,
+  SignupPayload,
+  UserOut,
 } from "@/types/resume";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API_BASE = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
+
+const TOKEN_STORAGE_KEY = "resumematch_auth_token";
+
+export function getStoredToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+}
+
+export function clearStoredToken(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+}
+
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...(extra || {}) };
+  const token = getStoredToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
 
 async function parseError(res: Response): Promise<string> {
   try {
@@ -26,14 +60,49 @@ export async function fetchHealth(): Promise<HealthResponse> {
   return res.json();
 }
 
+export async function signupUser(payload: SignupPayload): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE}/api/auth/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
+  const res = await fetch(`${API_BASE}/api/auth/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchCurrentUser(): Promise<UserOut> {
+  const res = await fetch(`${API_BASE}/api/auth/me`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
 export async function fetchTemplates(): Promise<JobTemplate[]> {
-  const res = await fetch(`${API_BASE}/api/templates`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/api/templates`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
 export async function fetchJobs(): Promise<JobPost[]> {
-  const res = await fetch(`${API_BASE}/api/jobs`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/api/jobs`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
@@ -41,7 +110,7 @@ export async function fetchJobs(): Promise<JobPost[]> {
 export async function createJob(payload: JobPayload): Promise<JobPost> {
   const res = await fetch(`${API_BASE}/api/jobs`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -51,7 +120,7 @@ export async function createJob(payload: JobPayload): Promise<JobPost> {
 export async function updateJob(jobId: string, payload: JobPayload): Promise<JobPost> {
   const res = await fetch(`${API_BASE}/api/jobs/${jobId}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -61,6 +130,7 @@ export async function updateJob(jobId: string, payload: JobPayload): Promise<Job
 export async function deleteJob(jobId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/jobs/${jobId}`, {
     method: "DELETE",
+    headers: authHeaders(),
   });
   if (!res.ok) throw new Error(await parseError(res));
 }
@@ -68,7 +138,7 @@ export async function deleteJob(jobId: string): Promise<void> {
 export async function testKaggleEndpoint(kaggleUrl: string): Promise<KaggleHealthResponse> {
   const res = await fetch(`${API_BASE}/api/test-kaggle`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ kaggle_url: kaggleUrl }),
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -77,7 +147,10 @@ export async function testKaggleEndpoint(kaggleUrl: string): Promise<KaggleHealt
 
 export async function fetchResults(jobId?: string): Promise<ParseAndScoreResponse[]> {
   const qs = jobId ? `?job_id=${encodeURIComponent(jobId)}` : "";
-  const res = await fetch(`${API_BASE}/api/results${qs}`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/api/results${qs}`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
@@ -104,6 +177,7 @@ export async function parseAndScoreResume(params: {
 
   const res = await fetch(`${API_BASE}/api/parse-and-score`, {
     method: "POST",
+    headers: authHeaders(),
     body: formData,
   });
   if (!res.ok) throw new Error(await parseError(res));
@@ -130,8 +204,95 @@ export async function bulkParseAndScoreResumes(params: {
 
   const res = await fetch(`${API_BASE}/api/bulk-parse-and-score`, {
     method: "POST",
+    headers: authHeaders(),
     body: formData,
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
+}
+
+export async function fetchApplicationCounts(): Promise<Record<string, number>> {
+  const res = await fetch(`${API_BASE}/api/applications/counts`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchJobApplications(
+  jobId: string
+): Promise<ApplicationOut[]> {
+  const res = await fetch(
+    `${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/applications`,
+    { cache: "no-store", headers: authHeaders() }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function applyToJob(params: {
+  jobId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  location: string;
+  experienceYears: number;
+  portfolioUrl: string;
+  coverNote: string;
+  resumeFile: File;
+}): Promise<ApplicationSubmitResponse> {
+  const formData = new FormData();
+  formData.append("full_name", params.fullName);
+  formData.append("email", params.email);
+  formData.append("phone", params.phone);
+  formData.append("location", params.location);
+  formData.append("experience_years", String(params.experienceYears));
+  formData.append("portfolio_url", params.portfolioUrl);
+  formData.append("cover_note", params.coverNote);
+  formData.append("resume", params.resumeFile);
+
+  const res = await fetch(
+    `${API_BASE}/api/jobs/${encodeURIComponent(params.jobId)}/apply`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+      body: formData,
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export function getApplicantResumeUrl(appId: string): string {
+  return `${API_BASE}/api/applications/${encodeURIComponent(appId)}/resume`;
+}
+
+export function getDownloadAllResumesUrl(jobId: string): string {
+  return `${API_BASE}/api/jobs/${encodeURIComponent(
+    jobId
+  )}/applications/download-all`;
+}
+
+export async function downloadAuthenticatedFile(
+  url: string,
+  fallbackFilename: string
+): Promise<void> {
+  const res = await fetch(url, { headers: authHeaders() });
+  if (!res.ok) {
+    throw new Error(await parseError(res));
+  }
+  const disposition = res.headers.get("content-disposition") || "";
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(objectUrl);
 }

@@ -4,7 +4,7 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 import psycopg
@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .models import (
+    ApplicationOut,
     CandidateProfile,
     JobCreateRequest,
     JobPost,
@@ -19,6 +20,8 @@ from .models import (
     JobUpdateRequest,
     ParseAndScoreResponse,
     ScoreBreakdown,
+    UserOut,
+    UserRole,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -27,6 +30,9 @@ load_dotenv(BASE_DIR / ".env")
 DATA_DIR = BASE_DIR / "data"
 JOBS_FILE = DATA_DIR / "jobs.json"
 RESULTS_FILE = DATA_DIR / "results.json"
+APPLICATIONS_FILE = DATA_DIR / "applications.json"
+RESUMES_DIR = DATA_DIR / "resumes"
+USERS_FILE = DATA_DIR / "users.json"
 
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
@@ -367,6 +373,55 @@ def _ensure_db_initialized() -> None:
                     ON results (job_id, created_at DESC)
                     """
                 )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS applications (
+                        id TEXT PRIMARY KEY,
+                        job_id TEXT NOT NULL,
+                        job_title TEXT NOT NULL,
+                        full_name TEXT NOT NULL,
+                        email TEXT NOT NULL,
+                        phone TEXT NOT NULL,
+                        location TEXT NOT NULL DEFAULT '',
+                        experience_years DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                        portfolio_url TEXT NOT NULL DEFAULT '',
+                        cover_note TEXT NOT NULL DEFAULT '',
+                        resume_filename TEXT NOT NULL,
+                        resume_content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+                        resume_bytes BYTEA NOT NULL,
+                        match_score INTEGER,
+                        verdict TEXT,
+                        scoring_data JSONB,
+                        extracted_text TEXT,
+                        created_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_applications_job_created
+                    ON applications (job_id, created_at DESC)
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS users (
+                        id TEXT PRIMARY KEY,
+                        full_name TEXT NOT NULL,
+                        email TEXT UNIQUE NOT NULL,
+                        phone TEXT NOT NULL,
+                        role TEXT NOT NULL CHECK (role IN ('recruiter', 'candidate')),
+                        password_hash TEXT NOT NULL,
+                        created_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_users_email
+                    ON users (email)
+                    """
+                )
 
                 cur.execute("SELECT COUNT(*) FROM jobs")
                 job_count = cur.fetchone()[0]
@@ -558,3 +613,330 @@ def save_result(result: ParseAndScoreResponse) -> None:
         json.dumps([item.model_dump() for item in trimmed], indent=2),
         encoding="utf-8",
     )
+
+
+def _row_to_application(row: dict) -> ApplicationOut:
+    created = row["created_at"]
+    scoring_raw = row.get("scoring_data")
+    return ApplicationOut(
+        id=row["id"],
+        job_id=row["job_id"],
+        job_title=row["job_title"],
+        full_name=row["full_name"],
+        email=row["email"],
+        phone=row["phone"],
+        location=row.get("location") or "",
+        experience_years=float(row.get("experience_years") or 0.0),
+        portfolio_url=row.get("portfolio_url") or "",
+        cover_note=row.get("cover_note") or "",
+        resume_filename=row["resume_filename"],
+        resume_content_type=row.get("resume_content_type") or "application/octet-stream",
+        match_score=row.get("match_score"),
+        verdict=row.get("verdict"),
+        scoring_data=ScoreBreakdown(**scoring_raw) if scoring_raw else None,
+        extracted_text=row.get("extracted_text"),
+        created_at=created.isoformat() if isinstance(created, datetime) else str(created),
+    )
+
+
+def _read_local_applications() -> List[ApplicationOut]:
+    if not APPLICATIONS_FILE.exists():
+        return []
+    raw = json.loads(APPLICATIONS_FILE.read_text(encoding="utf-8"))
+    return [ApplicationOut(**item) for item in raw]
+
+
+def save_application(
+    *,
+    job: JobPost,
+    full_name: str,
+    email: str,
+    phone: str,
+    location: str,
+    experience_years: float,
+    portfolio_url: str,
+    cover_note: str,
+    resume_filename: str,
+    resume_content_type: str,
+    resume_bytes: bytes,
+    scoring: Optional[ScoreBreakdown] = None,
+    extracted_text: Optional[str] = None,
+) -> ApplicationOut:
+    app_id = f"app-{uuid.uuid4().hex[:8]}"
+    now = _utc_now()
+    record = ApplicationOut(
+        id=app_id,
+        job_id=job.id,
+        job_title=job.title,
+        full_name=full_name.strip(),
+        email=email.strip(),
+        phone=phone.strip(),
+        location=location.strip(),
+        experience_years=round(max(0.0, float(experience_years)), 1),
+        portfolio_url=portfolio_url.strip(),
+        cover_note=cover_note.strip(),
+        resume_filename=resume_filename,
+        resume_content_type=resume_content_type or "application/octet-stream",
+        match_score=scoring.overall_score if scoring else None,
+        verdict=scoring.verdict if scoring else None,
+        scoring_data=scoring,
+        extracted_text=extracted_text,
+        created_at=now,
+    )
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO applications (
+                        id, job_id, job_title, full_name, email, phone, location,
+                        experience_years, portfolio_url, cover_note,
+                        resume_filename, resume_content_type, resume_bytes,
+                        match_score, verdict, scoring_data, extracted_text, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        record.id,
+                        record.job_id,
+                        record.job_title,
+                        record.full_name,
+                        record.email,
+                        record.phone,
+                        record.location,
+                        record.experience_years,
+                        record.portfolio_url,
+                        record.cover_note,
+                        record.resume_filename,
+                        record.resume_content_type,
+                        resume_bytes,
+                        record.match_score,
+                        record.verdict,
+                        Jsonb(scoring.model_dump()) if scoring else None,
+                        extracted_text,
+                        record.created_at,
+                    ),
+                )
+            conn.commit()
+        return record
+
+    _ensure_data_dir()
+    RESUMES_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = Path(resume_filename).name
+    (RESUMES_DIR / f"{app_id}_{safe_name}").write_bytes(resume_bytes)
+
+    items = _read_local_applications()
+    items.insert(0, record)
+    APPLICATIONS_FILE.write_text(
+        json.dumps([item.model_dump() for item in items], indent=2),
+        encoding="utf-8",
+    )
+    return record
+
+
+def list_applications_for_job(job_id: str) -> List[ApplicationOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, job_id, job_title, full_name, email, phone, location,
+                           experience_years, portfolio_url, cover_note,
+                           resume_filename, resume_content_type,
+                           match_score, verdict, scoring_data, extracted_text, created_at
+                    FROM applications
+                    WHERE job_id = %s
+                    ORDER BY created_at DESC
+                    """,
+                    (job_id,),
+                )
+                return [_row_to_application(row) for row in cur.fetchall()]
+
+    return [item for item in _read_local_applications() if item.job_id == job_id]
+
+
+def get_application_counts() -> Dict[str, int]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT job_id, COUNT(*) FROM applications GROUP BY job_id"
+                )
+                return {str(row[0]): int(row[1]) for row in cur.fetchall()}
+
+    counts: Dict[str, int] = {}
+    for item in _read_local_applications():
+        counts[item.job_id] = counts.get(item.job_id, 0) + 1
+    return counts
+
+
+def get_application_resume(app_id: str) -> Optional[Tuple[str, str, bytes]]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT resume_filename, resume_content_type, resume_bytes FROM applications WHERE id = %s",
+                    (app_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                return (
+                    row["resume_filename"],
+                    row["resume_content_type"] or "application/octet-stream",
+                    bytes(row["resume_bytes"]),
+                )
+
+    for item in _read_local_applications():
+        if item.id == app_id:
+            safe_name = Path(item.resume_filename).name
+            path = RESUMES_DIR / f"{item.id}_{safe_name}"
+            if path.exists():
+                return item.resume_filename, item.resume_content_type, path.read_bytes()
+    return None
+
+
+def list_application_resumes_for_job(job_id: str) -> List[Tuple[str, str, bytes]]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT full_name, resume_filename, resume_bytes
+                    FROM applications
+                    WHERE job_id = %s
+                    ORDER BY created_at DESC
+                    """,
+                    (job_id,),
+                )
+                return [
+                    (row["full_name"], row["resume_filename"], bytes(row["resume_bytes"]))
+                    for row in cur.fetchall()
+                ]
+
+    out: List[Tuple[str, str, bytes]] = []
+    for item in _read_local_applications():
+        if item.job_id == job_id:
+            safe_name = Path(item.resume_filename).name
+            path = RESUMES_DIR / f"{item.id}_{safe_name}"
+            if path.exists():
+                out.append((item.full_name, item.resume_filename, path.read_bytes()))
+    return out
+
+
+def _row_to_user(row: dict) -> UserOut:
+    created = row["created_at"]
+    return UserOut(
+        id=row["id"],
+        full_name=row["full_name"],
+        email=row["email"],
+        phone=row["phone"],
+        role=row["role"],
+        created_at=created.isoformat() if isinstance(created, datetime) else str(created),
+    )
+
+
+def _read_local_users() -> List[dict]:
+    if not USERS_FILE.exists():
+        return []
+    return json.loads(USERS_FILE.read_text(encoding="utf-8"))
+
+
+def _write_local_users(users: List[dict]) -> None:
+    _ensure_data_dir()
+    USERS_FILE.write_text(json.dumps(users, indent=2), encoding="utf-8")
+
+
+def create_user(
+    *,
+    full_name: str,
+    email: str,
+    phone: str,
+    role: UserRole,
+    password_hash: str,
+) -> UserOut:
+    clean_email = email.strip().lower()
+    user = UserOut(
+        id=f"usr-{uuid.uuid4().hex[:8]}",
+        full_name=full_name.strip(),
+        email=clean_email,
+        phone=phone.strip(),
+        role=role,
+        created_at=_utc_now(),
+    )
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO users (id, full_name, email, phone, role, password_hash, created_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        user.id,
+                        user.full_name,
+                        user.email,
+                        user.phone,
+                        user.role,
+                        password_hash,
+                        user.created_at,
+                    ),
+                )
+            conn.commit()
+        return user
+
+    users = _read_local_users()
+    if any(u["email"] == clean_email for u in users):
+        raise ValueError("Email already registered.")
+    record = {**user.model_dump(), "password_hash": password_hash}
+    users.append(record)
+    _write_local_users(users)
+    return user
+
+
+def get_user_auth_by_email(email: str) -> Optional[Tuple[UserOut, str]]:
+    clean_email = email.strip().lower()
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM users WHERE email = %s", (clean_email,))
+                row = cur.fetchone()
+                if not row:
+                    return None
+                return _row_to_user(row), str(row["password_hash"])
+
+    for row in _read_local_users():
+        if row["email"] == clean_email:
+            return _row_to_user(row), str(row["password_hash"])
+    return None
+
+
+def get_user_by_id(user_id: str) -> Optional[UserOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM users WHERE id = %s", (user_id,))
+                row = cur.fetchone()
+                return _row_to_user(row) if row else None
+
+    for row in _read_local_users():
+        if row["id"] == user_id:
+            return _row_to_user(row)
+    return None

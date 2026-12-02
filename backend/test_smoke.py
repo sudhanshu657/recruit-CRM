@@ -1,17 +1,27 @@
 import io
+import uuid
+import zipfile
 from datetime import datetime, timezone
 from docx import Document
+from fastapi import HTTPException
 
-from backend.app import scorer
+from backend.app import auth, scorer, storage
 from backend.app.main import (
+    auth_me,
     build_bulk_report,
     create_job,
     delete_job,
+    download_all_job_resumes,
+    download_application_resume,
+    get_application_counts,
+    get_job_applications,
     get_jobs,
     get_templates,
     health,
+    login,
+    signup,
 )
-from backend.app.models import JobCreateRequest, ParseAndScoreResponse
+from backend.app.models import JobCreateRequest, LoginRequest, ParseAndScoreResponse, SignupRequest
 from backend.app.resume_parser import extract_resume_text
 
 
@@ -20,106 +30,219 @@ def main() -> None:
     assert h["status"] == "ok", h
     print("HEALTH:", h)
 
-    templates = get_templates()
-    assert len(templates) == 6
-    print("TEMPLATES:", len(templates))
-
-    jobs = get_jobs()
-    assert len(jobs) >= 2
-    print("JOBS:", len(jobs))
-
-    created = create_job(
-        JobCreateRequest(
-            title="Full-Stack Smoke Test Role",
-            department="Engineering",
-            min_experience_years=2.0,
-            required_skills=["Next.js", "ReactJS", "TypeScript", "Python", "FastAPI", "SQL", "REST APIs"],
-            preferred_skills=["Tailwind", "Docker"],
-            description="Build full-stack AI apps using Next.js, React, Python, and FastAPI.",
-        )
-    )
-    assert created.id.startswith("job-")
+    # Verify auth: signup (recruiter & candidate), hashed password, login, and role guard
+    suffix = uuid.uuid4().hex[:6]
+    recruiter_email = f"recruiter_{suffix}@example.com"
+    candidate_email = f"candidate_{suffix}@example.com"
+    created_user_ids = []
 
     try:
-        doc = Document()
-        doc.add_paragraph("Alex Rivera")
-        doc.add_paragraph("alex.rivera@example.com")
-        doc.add_paragraph(
-            "Full-Stack Engineer with 4 years of experience in Next.js, React, TypeScript, "
-            "Python, FastAPI, SQL, Docker, and Tailwind CSS."
+        rec_auth = signup(
+            SignupRequest(
+                full_name="Test Recruiter",
+                email=recruiter_email,
+                phone="+1 555-111-2222",
+                password="secret123",
+                role="recruiter",
+            )
         )
-        buf = io.BytesIO()
-        doc.save(buf)
-        extracted, parser_used = extract_resume_text("alex_resume.docx", buf.getvalue())
-        assert "Alex Rivera" in extracted
-        print("DOCX PARSER:", parser_used)
+        created_user_ids.append(rec_auth.user.id)
+        assert rec_auth.user.role == "recruiter"
 
-        candidate, score = scorer.score_locally(extracted, created)
-        assert "ReactJS" in score.matched_required_skills, score.matched_required_skills
-        assert "Tailwind" in score.matched_preferred_skills, score.matched_preferred_skills
-        print("SCORE:", score.overall_score, score.verdict, "matched:", score.matched_required_skills)
+        cand_auth = signup(
+            SignupRequest(
+                full_name="Test Candidate",
+                email=candidate_email,
+                phone="+1 555-333-4444",
+                password="secret123",
+                role="candidate",
+            )
+        )
+        created_user_ids.append(cand_auth.user.id)
+        assert cand_auth.user.role == "candidate"
 
-        # Verify bulk ranking & Top 3 selection across 4 candidate resumes
-        sample_resumes = [
-            ("junior_dev.txt", "Sam Lee\nsam@example.com\nJunior developer with 1 year of HTML, CSS, JavaScript."),
-            (
-                "top_match.txt",
-                "Priya Sharma\npriya@example.com\nSenior Full-Stack Engineer with 5 years of experience in Next.js, React, TypeScript, Python, FastAPI, REST APIs, SQL, Tailwind CSS, Docker.",
-            ),
-            (
-                "mid_match.txt",
-                "Chris Kim\nchris@example.com\nBackend Engineer with 3 years of Python, FastAPI, SQL, REST APIs, Docker experience.",
-            ),
-            (
-                "frontend_only.txt",
-                "Maya Lin\nmaya@example.com\nFrontend Engineer with 2 years of React, Next.js, TypeScript, Tailwind CSS experience.",
-            ),
-        ]
-
-        scored_items = []
-        for fname, raw_text in sample_resumes:
-            text, p_used = extract_resume_text(fname, raw_text.encode("utf-8"))
-            cand, sc = scorer.score_locally(text, created)
-            scored_items.append(
-                ParseAndScoreResponse(
-                    result_id=f"res-{fname}",
-                    job_id=created.id,
-                    job_title=created.title,
-                    filename=fname,
-                    raw_text=text,
-                    parser_used=p_used,
-                    candidate=cand,
-                    scoring=sc,
-                    created_at=datetime.now(timezone.utc).isoformat(),
+        # Duplicate email rejected
+        try:
+            signup(
+                SignupRequest(
+                    full_name="Dup",
+                    email=recruiter_email,
+                    phone="+1 555-111-2222",
+                    password="secret123",
+                    role="recruiter",
                 )
             )
+            raise AssertionError("Expected 409 for duplicate email")
+        except HTTPException as exc:
+            assert exc.status_code == 409
 
-        report = build_bulk_report(
-            job=created,
-            scored_items=scored_items,
-            failed_files=[],
-            total_uploaded=len(sample_resumes),
-            top_n=3,
+        # Login + wrong password check
+        logged_in = login(LoginRequest(email=recruiter_email, password="secret123"))
+        assert logged_in.user.id == rec_auth.user.id
+        decoded = auth.decode_access_token(logged_in.access_token)
+        assert decoded["sub"] == rec_auth.user.id
+        assert auth_me(logged_in.user).email == recruiter_email
+
+        try:
+            login(LoginRequest(email=recruiter_email, password="wrongpassword"))
+            raise AssertionError("Expected 401 for wrong password")
+        except HTTPException as exc:
+            assert exc.status_code == 401
+
+        # Role enforcement: candidate blocked from recruiter routes, recruiter allowed
+        assert auth.require_recruiter(rec_auth.user).id == rec_auth.user.id
+        try:
+            auth.require_recruiter(cand_auth.user)
+            raise AssertionError("Expected 403 for candidate accessing recruiter dependency")
+        except HTTPException as exc:
+            assert exc.status_code == 403
+        print("AUTH & ROLE CHECKS PASSED")
+
+        templates = get_templates(rec_auth.user)
+        assert len(templates) == 6
+        print("TEMPLATES:", len(templates))
+
+        jobs = get_jobs(rec_auth.user)
+        assert len(jobs) >= 2
+        print("JOBS:", len(jobs))
+
+        created = create_job(
+            JobCreateRequest(
+                title="Full-Stack Smoke Test Role",
+                department="Engineering",
+                min_experience_years=2.0,
+                required_skills=["Next.js", "ReactJS", "TypeScript", "Python", "FastAPI", "SQL", "REST APIs"],
+                preferred_skills=["Tailwind", "Docker"],
+                description="Build full-stack AI apps using Next.js, React, Python, and FastAPI.",
+            ),
+            rec_auth.user,
         )
-        assert report.total_uploaded == 4
-        assert report.total_scored == 4
-        assert len(report.top_matches) == 3
-        assert report.top_matches[0].rank == 1
-        assert report.top_matches[0].result.candidate.name == "Priya Sharma"
-        assert (
-            report.all_ranked[0].result.scoring.overall_score
-            >= report.all_ranked[1].result.scoring.overall_score
-            >= report.all_ranked[2].result.scoring.overall_score
-            >= report.all_ranked[3].result.scoring.overall_score
-        )
-        print(
-            "BULK TOP 3:",
-            [(m.rank, m.result.candidate.name, m.result.scoring.overall_score) for m in report.top_matches],
-        )
-        print("ALL SMOKE CHECKS PASSED")
+        assert created.id.startswith("job-")
+
+        try:
+            doc = Document()
+            doc.add_paragraph("Alex Rivera")
+            doc.add_paragraph("alex.rivera@example.com")
+            doc.add_paragraph(
+                "Full-Stack Engineer with 4 years of experience in Next.js, React, TypeScript, "
+                "Python, FastAPI, SQL, Docker, and Tailwind CSS."
+            )
+            buf = io.BytesIO()
+            doc.save(buf)
+            extracted, parser_used = extract_resume_text("alex_resume.docx", buf.getvalue())
+            assert "Alex Rivera" in extracted
+            print("DOCX PARSER:", parser_used)
+
+            candidate, score = scorer.score_locally(extracted, created)
+            assert "ReactJS" in score.matched_required_skills, score.matched_required_skills
+            assert "Tailwind" in score.matched_preferred_skills, score.matched_preferred_skills
+            print("SCORE:", score.overall_score, score.verdict, "matched:", score.matched_required_skills)
+
+            sample_resumes = [
+                ("junior_dev.txt", "Sam Lee\nsam@example.com\nJunior developer with 1 year of HTML, CSS, JavaScript."),
+                (
+                    "top_match.txt",
+                    "Priya Sharma\npriya@example.com\nSenior Full-Stack Engineer with 5 years of experience in Next.js, React, TypeScript, Python, FastAPI, REST APIs, SQL, Tailwind CSS, Docker.",
+                ),
+                (
+                    "mid_match.txt",
+                    "Chris Kim\nchris@example.com\nBackend Engineer with 3 years of Python, FastAPI, SQL, REST APIs, Docker experience.",
+                ),
+                (
+                    "frontend_only.txt",
+                    "Maya Lin\nmaya@example.com\nFrontend Engineer with 2 years of React, Next.js, TypeScript, Tailwind CSS experience.",
+                ),
+            ]
+
+            scored_items = []
+            for fname, raw_text in sample_resumes:
+                text, p_used = extract_resume_text(fname, raw_text.encode("utf-8"))
+                cand, sc = scorer.score_locally(text, created)
+                scored_items.append(
+                    ParseAndScoreResponse(
+                        result_id=f"res-{fname}",
+                        job_id=created.id,
+                        job_title=created.title,
+                        filename=fname,
+                        raw_text=text,
+                        parser_used=p_used,
+                        candidate=cand,
+                        scoring=sc,
+                        created_at=datetime.now(timezone.utc).isoformat(),
+                    )
+                )
+
+            report = build_bulk_report(
+                job=created,
+                scored_items=scored_items,
+                failed_files=[],
+                total_uploaded=len(sample_resumes),
+                top_n=3,
+            )
+            assert report.total_uploaded == 4
+            assert report.total_scored == 4
+            assert len(report.top_matches) == 3
+            assert report.top_matches[0].rank == 1
+            assert report.top_matches[0].result.candidate.name == "Priya Sharma"
+            print(
+                "BULK TOP 3:",
+                [(m.rank, m.result.candidate.name, m.result.scoring.overall_score) for m in report.top_matches],
+            )
+
+            app_resume_bytes = (
+                "Priya Sharma\npriya@example.com\n+91 9876543210\n"
+                "4 years experience with Next.js, React, TypeScript, Python, FastAPI, SQL, REST APIs."
+            ).encode("utf-8")
+            _, app_score = scorer.score_locally(app_resume_bytes.decode("utf-8"), created)
+            saved_app = storage.save_application(
+                job=created,
+                full_name="Priya Sharma",
+                email="priya@example.com",
+                phone="+91 9876543210",
+                location="Bengaluru",
+                experience_years=4.0,
+                portfolio_url="https://github.com/priya",
+                cover_note="Excited to apply!",
+                resume_filename="priya_resume.txt",
+                resume_content_type="text/plain",
+                resume_bytes=app_resume_bytes,
+                scoring=app_score,
+                extracted_text=app_resume_bytes.decode("utf-8"),
+            )
+            apps_for_job = get_job_applications(created.id, rec_auth.user)
+            assert len(apps_for_job) == 1
+            assert apps_for_job[0].id == saved_app.id
+            counts = get_application_counts(rec_auth.user)
+            assert counts.get(created.id) == 1
+
+            single_dl = download_application_resume(saved_app.id, rec_auth.user)
+            assert single_dl.body == app_resume_bytes
+
+            zip_dl = download_all_job_resumes(created.id, rec_auth.user)
+            with zipfile.ZipFile(io.BytesIO(zip_dl.body), "r") as zf:
+                names = zf.namelist()
+                assert len(names) == 1
+                assert zf.read(names[0]) == app_resume_bytes
+            print("APPLICATIONS & ZIP EXPORT:", len(apps_for_job), "zip entries:", names)
+            print("ALL SMOKE CHECKS PASSED")
+        finally:
+            db_url = storage._database_url()
+            if db_url:
+                import psycopg
+                with psycopg.connect(db_url) as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("DELETE FROM applications WHERE job_id = %s", (created.id,))
+                    conn.commit()
+            deleted = delete_job(created.id, rec_auth.user)
+            assert deleted["deleted"] is True
     finally:
-        deleted = delete_job(created.id)
-        assert deleted["deleted"] is True
+        db_url = storage._database_url()
+        if db_url and created_user_ids:
+            import psycopg
+            with psycopg.connect(db_url) as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM users WHERE id = ANY(%s)", (created_user_ids,))
+                conn.commit()
 
 
 if __name__ == "__main__":

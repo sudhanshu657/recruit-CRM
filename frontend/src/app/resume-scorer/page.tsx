@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { RoleGuard } from "@/components/RoleGuard";
 import { ScorerTab } from "@/components/ScorerTab";
 import { fetchJobs } from "@/lib/api";
 import type { JobPost } from "@/types/resume";
@@ -145,14 +146,16 @@ function ResumeScorerContent() {
 
 export default function ResumeScorerPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="mx-auto max-w-7xl px-4 py-12 text-center text-sm text-slate-500">
-          Loading Resume Uploader...
-        </div>
-      }
-    >
-      <ResumeScorerContent />
-    </Suspense>
+    <RoleGuard allowedRole="recruiter">
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-7xl px-4 py-12 text-center text-sm text-slate-500">
+            Loading Resume Uploader...
+          </div>
+        }
+      >
+        <ResumeScorerContent />
+      </Suspense>
+    </RoleGuard>
   );
 }

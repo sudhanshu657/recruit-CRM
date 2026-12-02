@@ -1,14 +1,37 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import { fetchHealth } from "@/lib/api";
 import type { HealthResponse } from "@/types/resume";
+import { BrandLogo } from "./BrandLogo";
 
 export function Navbar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const { user, authLoading, logout } = useAuth();
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -34,67 +57,98 @@ export function Navbar() {
     }`;
   };
 
+  const handleLogout = () => {
+    setMenuOpen(false);
+    logout();
+    router.replace("/login");
+  };
+
+  const brandHref = user?.role === "candidate" ? "/candidate-portal" : "/";
+
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <Link href="/" className="group flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-lg font-extrabold text-white shadow-sm transition group-hover:scale-105">
-            R
-          </div>
-          <div>
-            <span className="block text-base font-bold tracking-tight text-slate-900 sm:text-lg">
-              ResumeMatch AI
-            </span>
-            <span className="block text-[11px] text-slate-500">
-              Smart Job Matching & Candidate Scoring
-            </span>
-          </div>
-        </Link>
+        <BrandLogo
+          href={brandHref}
+          variant="dark"
+          subtitle="Smart Job Matching & Candidate Scoring"
+        />
 
-        <nav
-          aria-label="Primary Navigation"
-          className="flex flex-wrap items-center gap-2"
-        >
-          <Link href="/" className={navLinkClass("/")}>
-            Home
-          </Link>
-          <Link href="/jobs" className={navLinkClass("/jobs")}>
-            <svg
-              className="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-              />
-            </svg>
-            Job Post Templates
-          </Link>
-          <Link href="/resume-scorer" className={navLinkClass("/resume-scorer")}>
-            <svg
-              className="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12"
-              />
-            </svg>
-            Resume Uploader
-          </Link>
-        </nav>
+        {/* Role-specific navigation */}
+        {!authLoading && user?.role === "recruiter" && (
+          <nav
+            aria-label="Primary Navigation"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <Link href="/" className={navLinkClass("/")}>
+              Home
+            </Link>
+            <Link href="/jobs" className={navLinkClass("/jobs")}>
+              <svg
+                className="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                />
+              </svg>
+              Job Post Templates
+            </Link>
+            <Link href="/resume-scorer" className={navLinkClass("/resume-scorer")}>
+              <svg
+                className="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5-5m0 0l5 5m-5-5v12"
+                />
+              </svg>
+              Resume Uploader
+            </Link>
+          </nav>
+        )}
 
-        <div className="hidden items-center gap-2 md:inline-flex">
+        {!authLoading && user?.role === "candidate" && (
+          <nav
+            aria-label="Primary Navigation"
+            className="flex flex-wrap items-center gap-2"
+          >
+            <Link
+              href="/candidate-portal"
+              className={navLinkClass("/candidate-portal")}
+            >
+              <svg
+                className="h-4 w-4"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"
+                />
+              </svg>
+              Candidate Portal
+            </Link>
+          </nav>
+        )}
+
+        {/* Right Actions */}
+        <div className="flex flex-wrap items-center gap-2">
           <div
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+            className={`hidden items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold lg:inline-flex ${
               health
                 ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                 : "border-amber-200 bg-amber-50 text-amber-800"
@@ -107,6 +161,71 @@ export function Navbar() {
             />
             {health ? "System Ready" : "Service Offline"}
           </div>
+
+          {!authLoading && user ? (
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700 shadow-2xs transition hover:border-indigo-400 hover:bg-indigo-600 hover:text-white focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                aria-label="Open user menu"
+                aria-expanded={menuOpen}
+              >
+                <svg
+                  className="h-5 w-5"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                  />
+                </svg>
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 z-50 mt-2 w-60 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl">
+                  <div className="border-b border-slate-100 pb-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-sm font-bold text-slate-900">
+                        {user.full_name}
+                      </p>
+                      <span className="shrink-0 rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-700">
+                        {user.role}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      {user.email}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="mt-2 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-bold text-rose-600 transition hover:bg-rose-50"
+                  >
+                    <svg
+                      className="h-4 w-4"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+                      />
+                    </svg>
+                    Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
         </div>
       </div>
     </header>

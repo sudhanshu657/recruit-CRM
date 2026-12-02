@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { BulkReportView } from "@/components/BulkReportView";
+import { RoleGuard } from "@/components/RoleGuard";
 import { fetchJobs } from "@/lib/api";
 import type { JobPost } from "@/types/resume";
 
@@ -125,14 +126,16 @@ function BulkReportContent() {
 
 export default function BulkReportPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="mx-auto max-w-7xl px-4 py-12 text-center text-sm text-slate-500">
-          Loading Bulk Report...
-        </div>
-      }
-    >
-      <BulkReportContent />
-    </Suspense>
+    <RoleGuard allowedRole="recruiter">
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-7xl px-4 py-12 text-center text-sm text-slate-500">
+            Loading Bulk Report...
+          </div>
+        }
+      >
+        <BulkReportContent />
+      </Suspense>
+    </RoleGuard>
   );
 }

@@ -4,30 +4,40 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { JobsTab } from "@/components/JobsTab";
+import { RoleGuard } from "@/components/RoleGuard";
 import {
   createJob,
   deleteJob,
+  fetchApplicationCounts,
   fetchJobs,
   fetchTemplates,
   updateJob,
 } from "@/lib/api";
 import type { JobPayload, JobPost, JobTemplate } from "@/types/resume";
 
-export default function JobsPage() {
+function JobsContent() {
   const router = useRouter();
   const [templates, setTemplates] = useState<JobTemplate[]>([]);
   const [jobs, setJobs] = useState<JobPost[]>([]);
+  const [applicationCounts, setApplicationCounts] = useState<
+    Record<string, number>
+  >({});
   const [loading, setLoading] = useState(true);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchTemplates(), fetchJobs()])
-      .then(([tplList, jobList]) => {
+    Promise.all([
+      fetchTemplates(),
+      fetchJobs(),
+      fetchApplicationCounts().catch(() => ({})),
+    ])
+      .then(([tplList, jobList, counts]) => {
         if (!active) return;
         setTemplates(tplList);
         setJobs(jobList);
+        setApplicationCounts(counts);
         setBackendError(null);
       })
       .catch((err) => {
@@ -128,6 +138,7 @@ export default function JobsPage() {
         <JobsTab
           templates={templates}
           jobs={jobs}
+          applicationCounts={applicationCounts}
           onCreateJob={handleCreateJob}
           onUpdateJob={handleUpdateJob}
           onDeleteJob={handleDeleteJob}
@@ -135,5 +146,13 @@ export default function JobsPage() {
         />
       )}
     </main>
+  );
+}
+
+export default function JobsPage() {
+  return (
+    <RoleGuard allowedRole="recruiter">
+      <JobsContent />
+    </RoleGuard>
   );
 }

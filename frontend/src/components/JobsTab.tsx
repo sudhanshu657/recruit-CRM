@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import type { JobPayload, JobPost, JobTemplate } from "@/types/resume";
 
 interface JobsTabProps {
   templates: JobTemplate[];
   jobs: JobPost[];
+  applicationCounts?: Record<string, number>;
   onCreateJob: (payload: JobPayload) => Promise<void>;
   onUpdateJob: (jobId: string, payload: JobPayload) => Promise<void>;
   onDeleteJob: (jobId: string) => Promise<void>;
@@ -110,6 +112,7 @@ function SkillTagInput({
 export function JobsTab({
   templates,
   jobs,
+  applicationCounts = {},
   onCreateJob,
   onUpdateJob,
   onDeleteJob,
@@ -508,13 +511,24 @@ export function JobsTab({
                         Delete
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onSelectJobForScoring(job.id)}
-                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600"
-                    >
-                      Score Resumes →
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        href={`/jobs/${encodeURIComponent(job.id)}/responses`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-600 hover:text-white"
+                      >
+                        See Responses
+                        <span className="rounded-full bg-white px-1.5 py-0.2 text-[10px] font-bold text-indigo-700">
+                          {applicationCounts[job.id] ?? 0}
+                        </span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => onSelectJobForScoring(job.id)}
+                        className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600"
+                      >
+                        Score Resumes →
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}

@@ -129,3 +129,58 @@ export interface BulkReportResponse {
   summary: BulkReportSummary;
   created_at: string;
 }
+
+export interface ApplicationOut {
+  id: string;
+  job_id: string;
+  job_title: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  experience_years: number;
+  portfolio_url: string;
+  cover_note: string;
+  resume_filename: string;
+  resume_content_type: string;
+  match_score?: number | null;
+  verdict?: string | null;
+  scoring_data?: ScoreBreakdown | null;
+  extracted_text?: string | null;
+  created_at: string;
+}
+
+export interface ApplicationSubmitResponse {
+  application: ApplicationOut;
+  message: string;
+}
+
+export type UserRole = "recruiter" | "candidate";
+
+export interface UserOut {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  role: UserRole;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: UserOut;
+}
+
+export interface SignupPayload {
+  full_name: string;
+  email: string;
+  phone: string;
+  password: string;
+  role: UserRole;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}

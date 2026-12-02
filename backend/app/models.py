@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -137,3 +137,59 @@ class BulkReportResponse(BaseModel):
     failed_files: List[BulkFailedFile] = Field(default_factory=list)
     summary: BulkReportSummary
     created_at: str
+
+
+class ApplicationOut(BaseModel):
+    id: str
+    job_id: str
+    job_title: str
+    full_name: str
+    email: str
+    phone: str
+    location: str = ""
+    experience_years: float = 0.0
+    portfolio_url: str = ""
+    cover_note: str = ""
+    resume_filename: str
+    resume_content_type: str = "application/octet-stream"
+    match_score: Optional[int] = None
+    verdict: Optional[str] = None
+    scoring_data: Optional[ScoreBreakdown] = None
+    extracted_text: Optional[str] = None
+    created_at: str
+
+
+class ApplicationSubmitResponse(BaseModel):
+    application: ApplicationOut
+    message: str
+
+
+UserRole = Literal["recruiter", "candidate"]
+
+
+class SignupRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    email: str = Field(..., min_length=5, max_length=180)
+    phone: str = Field(..., min_length=7, max_length=32)
+    password: str = Field(..., min_length=6, max_length=128)
+    role: UserRole
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=180)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserOut(BaseModel):
+    id: str
+    full_name: str
+    email: str
+    phone: str
+    role: UserRole
+    created_at: str
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut

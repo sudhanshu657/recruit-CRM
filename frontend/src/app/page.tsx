@@ -1,11 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { useAuth } from "@/context/AuthContext";
 import { fetchJobs, fetchResults, fetchTemplates } from "@/lib/api";
 import type { JobPost, JobTemplate, ParseAndScoreResponse } from "@/types/resume";
 
 export default function HomePage() {
+  const router = useRouter();
+  const { user, authLoading } = useAuth();
+
   const [jobs, setJobs] = useState<JobPost[]>([]);
   const [templates, setTemplates] = useState<JobTemplate[]>([]);
   const [results, setResults] = useState<ParseAndScoreResponse[]>([]);
@@ -13,6 +18,16 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (user?.role === "candidate") {
+      router.replace("/candidate-portal");
+      return;
+    }
+    if (!user) {
+      Promise.resolve().then(() => setLoading(false));
+      return;
+    }
+
     let active = true;
     Promise.all([fetchJobs(), fetchTemplates(), fetchResults()])
       .then(([jobList, tplList, resList]) => {
@@ -31,8 +46,87 @@ export default function HomePage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [authLoading, user, router]);
 
+  if (authLoading || user?.role === "candidate") {
+    return (
+      <div className="mx-auto flex min-h-[360px] max-w-7xl items-center justify-center px-4 py-12">
+        <div className="flex items-center gap-3 text-sm font-medium text-slate-500">
+          <span className="h-5 w-5 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
+          Loading workspace...
+        </div>
+      </div>
+    );
+  }
+
+  // Public welcome view when not signed in
+  if (!user) {
+    return (
+      <main className="mx-auto max-w-7xl space-y-10 px-4 py-10 sm:px-6">
+        <section className="relative overflow-hidden rounded-3xl border border-indigo-100 bg-gradient-to-br from-white via-indigo-50/50 to-violet-50/70 p-8 shadow-sm sm:p-12">
+          <div className="max-w-3xl space-y-5">
+            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-white/90 px-3.5 py-1 text-xs font-semibold text-indigo-700 shadow-2xs">
+              <span className="h-2 w-2 rounded-full bg-indigo-600" />
+              Recruiter & Candidate Platform
+            </div>
+
+            <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl">
+              Smart Hiring for Recruiters. Effortless Applications for Candidates.
+            </h1>
+
+            <p className="text-base leading-relaxed text-slate-600 sm:text-lg">
+              Sign in or create an account as a{" "}
+              <span className="font-bold text-slate-900">Recruiter</span> to publish job templates, score resumes out of 100, and review applicant responses—or as a{" "}
+              <span className="font-bold text-slate-900">Candidate</span> to browse open roles and apply directly or via chat.
+            </p>
+
+            <div className="flex flex-wrap gap-3 pt-2">
+              <Link
+                href="/signup"
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-md shadow-indigo-200 transition hover:bg-indigo-700"
+              >
+                Create Account →
+              </Link>
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-slate-800 shadow-2xs transition hover:border-indigo-300 hover:text-indigo-700"
+              >
+                Sign In
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        <section className="grid gap-6 md:grid-cols-2">
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
+            <span className="inline-flex rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
+              For Recruiters
+            </span>
+            <h2 className="mt-3 text-xl font-bold text-slate-900">
+              Job Templates, Resume Scoring & Applicant Responses
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+              Create structured job posts from templates, run single or Top-3 bulk resume match reports, and download candidate resumes in one click.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-xs">
+            <span className="inline-flex rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">
+              For Candidates
+            </span>
+            <h2 className="mt-3 text-xl font-bold text-slate-900">
+              Browse Open Jobs & Apply Manually or via Chat
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+              Explore live positions posted by recruiters and submit your resume through a quick form or our interactive Application Assistant chatbot.
+            </p>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  // Recruiter Home Dashboard (Candidate Portal intentionally hidden for Recruiters)
   return (
     <main className="mx-auto max-w-7xl space-y-10 px-4 py-8 sm:px-6 sm:py-10">
       {/* Hero Banner */}
@@ -40,7 +134,7 @@ export default function HomePage() {
         <div className="max-w-3xl space-y-5">
           <div className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-white/90 px-3.5 py-1 text-xs font-semibold text-indigo-700 shadow-2xs">
             <span className="h-2 w-2 rounded-full bg-indigo-600" />
-            Smart Hiring · Automated Resume Screening & 0–100 Fit Scoring
+            Recruiter Workspace · Automated Resume Screening & 0–100 Fit Scoring
           </div>
 
           <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 sm:text-5xl">
@@ -48,7 +142,7 @@ export default function HomePage() {
           </h1>
 
           <p className="text-base leading-relaxed text-slate-600 sm:text-lg">
-            Build structured job postings from reusable role templates, upload candidate resumes to extract skills and experience automatically, and get an instant fit score out of{" "}
+            Build structured job postings from reusable role templates, review candidate responses, and score resumes out of{" "}
             <span className="font-bold text-slate-900">100</span>.
           </p>
 
@@ -93,7 +187,7 @@ export default function HomePage() {
             {loading ? "—" : jobs.length}
           </p>
           <p className="mt-2 text-xs font-semibold text-indigo-600 group-hover:underline">
-            Manage or create job posts →
+            Manage jobs & see responses →
           </p>
         </Link>
 
@@ -139,7 +233,7 @@ export default function HomePage() {
               Job Post Templates & Requirements
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-slate-600">
-              Pick from curated role templates (Frontend, Backend, Full-Stack, AI/ML, Data Analyst, PM) or customize required skills, bonus skills, minimum experience years, and education criteria.
+              Pick from curated role templates or customize required skills, bonus skills, minimum experience years, and education criteria, then view candidate responses.
             </p>
           </div>
           <div className="mt-6">
