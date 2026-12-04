@@ -14,6 +14,7 @@ from backend.app.main import (
     download_all_job_resumes,
     download_application_resume,
     get_application_counts,
+    get_candidate_applications,
     get_job_applications,
     get_job_pipeline,
     get_jobs,
@@ -108,6 +109,11 @@ def main() -> None:
         try:
             auth.require_recruiter(cand_auth.user)
             raise AssertionError("Expected 403 for candidate accessing recruiter dependency")
+        except HTTPException as exc:
+            assert exc.status_code == 403
+        try:
+            auth.require_candidate(rec_auth.user)
+            raise AssertionError("Expected 403 for recruiter accessing candidate dependency")
         except HTTPException as exc:
             assert exc.status_code == 403
         print("AUTH & ROLE CHECKS PASSED")
@@ -222,6 +228,7 @@ def main() -> None:
                 resume_bytes=app_resume_bytes,
                 scoring=app_score,
                 extracted_text=app_resume_bytes.decode("utf-8"),
+                applicant_user_id=cand_auth.user.id,
             )
             apps_for_job = get_job_applications(created.id, rec_auth.user)
             assert len(apps_for_job) == 1
@@ -251,6 +258,13 @@ def main() -> None:
             ]
             updated_pipe = update_job_pipeline(created.id, PipelineUpdateRequest(rounds=custom_rounds), rec_auth.user)
             assert [r.id for r in updated_pipe.rounds] == ["round-phone", "round-tech", "round-hr"]
+
+            # Verify candidate initially sees "applied" with NO pipeline rounds revealed yet
+            cand_hist_applied = get_candidate_applications(cand_auth.user)
+            assert len(cand_hist_applied) == 1
+            assert cand_hist_applied[0].application_id == saved_app.id
+            assert cand_hist_applied[0].stage_status == "applied"
+            assert cand_hist_applied[0].rounds == []
 
             proceeded = proceed_to_pipeline(
                 created.id,
@@ -297,6 +311,13 @@ def main() -> None:
             assert moved.current_round_id == "round-tech"
             assert moved.interviewer == "Alex Rivera"
 
+            cand_hist_moved = get_candidate_applications(cand_auth.user)
+            assert cand_hist_moved[0].stage_status == "in_progress"
+            assert len(cand_hist_moved[0].rounds) == 3
+            assert cand_hist_moved[0].current_round_id == "round-tech"
+            assert cand_hist_moved[0].current_round_title == "Technical Assessment"
+            assert cand_hist_moved[0].interviewer == "Alex Rivera"
+
             hired = patch_pipeline_candidate(
                 proceeded.id,
                 PipelineCandidateUpdateRequest(current_round_id="round-hr", status="hired"),
@@ -304,9 +325,12 @@ def main() -> None:
             )
             assert hired.status == "hired"
 
+            cand_hist_hired = get_candidate_applications(cand_auth.user)
+            assert cand_hist_hired[0].stage_status == "hired"
+
             removed_pipe_cand = remove_pipeline_candidate(proceeded.id, rec_auth.user)
             assert removed_pipe_cand["deleted"] is True
-            print("HIRING PIPELINE:", len(updated_pipe.rounds), "rounds, proceeded/scheduled/hired/removed OK")
+            print("HIRING PIPELINE & CANDIDATE TRACKING:", len(updated_pipe.rounds), "rounds, applied->in_progress->hired OK")
             print("ALL SMOKE CHECKS PASSED")
         finally:
             db_url = storage._database_url()

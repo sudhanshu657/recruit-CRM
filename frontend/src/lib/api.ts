@@ -3,6 +3,7 @@ import type {
   ApplicationSubmitResponse,
   AuthResponse,
   BulkReportResponse,
+  CandidateApplicationTracking,
   HealthResponse,
   JobPayload,
   JobPipelineResponse,
@@ -370,4 +371,15 @@ export async function removePipelineCandidate(entryId: string): Promise<void> {
     }
   );
   if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function fetchCandidateApplications(): Promise<
+  CandidateApplicationTracking[]
+> {
+  const res = await fetch(`${API_BASE}/api/candidate/applications`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
 }

@@ -654,9 +654,23 @@ function JobPipelineContent() {
                                 ⋮⋮
                               </span>
                               <div>
-                                <h4 className="text-sm font-bold text-slate-900">
-                                  {entry.candidate_name}
-                                </h4>
+                                {entry.source === "application" &&
+                                entry.source_id ? (
+                                  <Link
+                                    href={`/jobs/${encodeURIComponent(
+                                      jobId
+                                    )}/responses/${encodeURIComponent(
+                                      entry.source_id
+                                    )}`}
+                                    className="text-sm font-bold text-slate-900 transition hover:text-indigo-600 hover:underline"
+                                  >
+                                    {entry.candidate_name}
+                                  </Link>
+                                ) : (
+                                  <h4 className="text-sm font-bold text-slate-900">
+                                    {entry.candidate_name}
+                                  </h4>
+                                )}
                                 {entry.email && (
                                   <p className="text-[11px] text-slate-500">
                                     {entry.email}

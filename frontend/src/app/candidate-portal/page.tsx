@@ -1,14 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CandidateChatBot } from "@/components/CandidateChatBot";
 import { RoleGuard } from "@/components/RoleGuard";
-import { useAuth } from "@/context/AuthContext";
-import { applyToJob, fetchJobs } from "@/lib/api";
-import type { ApplicationOut, JobPost } from "@/types/resume";
+import { fetchJobs } from "@/lib/api";
+import type { JobPost } from "@/types/resume";
 
 function CandidatePortalContent() {
-  const { user } = useAuth();
   const [jobs, setJobs] = useState<JobPost[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -16,22 +15,6 @@ function CandidatePortalContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("All");
   const [typeFilter, setTypeFilter] = useState("All");
-
-  // Application Modal State
-  const [applyingJob, setApplyingJob] = useState<JobPost | null>(null);
-  const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [location, setLocation] = useState("");
-  const [experienceYears, setExperienceYears] = useState<string>("1");
-  const [portfolioUrl, setPortfolioUrl] = useState("");
-  const [coverNote, setCoverNote] = useState("");
-  const [resumeFile, setResumeFile] = useState<File | null>(null);
-  const [dragOver, setDragOver] = useState(false);
-
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submittedApp, setSubmittedApp] = useState<ApplicationOut | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -86,75 +69,6 @@ function CandidatePortalContent() {
     });
   }, [jobs, searchQuery, departmentFilter, typeFilter]);
 
-  const openApplyModal = (job: JobPost) => {
-    setApplyingJob(job);
-    setSubmittedApp(null);
-    setSubmitError(null);
-    setResumeFile(null);
-    if (user) {
-      setFullName((prev) => prev || user.full_name);
-      setEmail((prev) => prev || user.email);
-      setPhone((prev) => prev || user.phone);
-    }
-  };
-
-  const closeModal = () => {
-    if (submitting) return;
-    setApplyingJob(null);
-    setSubmitError(null);
-  };
-
-  const resetFormFields = () => {
-    setFullName("");
-    setEmail("");
-    setPhone("");
-    setLocation("");
-    setExperienceYears("1");
-    setPortfolioUrl("");
-    setCoverNote("");
-    setResumeFile(null);
-  };
-
-  const handleSubmitApplication = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!applyingJob) return;
-
-    if (!fullName.trim() || !email.trim() || !phone.trim()) {
-      setSubmitError("Please fill in your full name, email, and phone number.");
-      return;
-    }
-    if (!resumeFile) {
-      setSubmitError("Please attach your resume file before submitting.");
-      return;
-    }
-
-    setSubmitError(null);
-    setSubmitting(true);
-    try {
-      const res = await applyToJob({
-        jobId: applyingJob.id,
-        fullName: fullName.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        location: location.trim(),
-        experienceYears: Number(experienceYears) || 0,
-        portfolioUrl: portfolioUrl.trim(),
-        coverNote: coverNote.trim(),
-        resumeFile,
-      });
-      setSubmittedApp(res.application);
-      resetFormFields();
-    } catch (err) {
-      setSubmitError(
-        err instanceof Error
-          ? err.message
-          : "Failed to submit application. Please try again."
-      );
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
     <main className="mx-auto max-w-7xl space-y-8 px-4 py-8 sm:px-6">
       {/* Careers Hero */}
@@ -172,13 +86,21 @@ function CandidatePortalContent() {
               Browse all active roles posted by our hiring team. Select a position that fits your background and submit your application with your resume in under a minute.
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-center shadow-2xs">
-            <span className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Open Roles
-            </span>
-            <span className="mt-1 block text-3xl font-extrabold text-indigo-600">
-              {loading ? "—" : jobs.length}
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/candidate-portal/applications"
+              className="inline-flex items-center gap-2 rounded-2xl border border-indigo-200 bg-white px-5 py-3.5 text-xs font-bold text-indigo-700 shadow-2xs transition hover:bg-indigo-600 hover:text-white sm:text-sm"
+            >
+              My Applications & Live Status →
+            </Link>
+            <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 text-center shadow-2xs">
+              <span className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Open Roles
+              </span>
+              <span className="mt-1 block text-3xl font-extrabold text-indigo-600">
+                {loading ? "—" : jobs.length}
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -321,275 +243,15 @@ function CandidatePortalContent() {
               </div>
 
               <div className="mt-6 border-t border-slate-100 pt-4">
-                <button
-                  type="button"
-                  onClick={() => openApplyModal(job)}
+                <Link
+                  href={`/candidate-portal/apply/${encodeURIComponent(job.id)}`}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-indigo-200 transition hover:bg-indigo-700"
                 >
                   Apply Now →
-                </button>
+                </Link>
               </div>
             </article>
           ))}
-        </div>
-      )}
-
-      {/* Application Modal */}
-      {applyingJob && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="apply-modal-title"
-        >
-          <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl sm:p-8">
-            <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
-                  {applyingJob.department} · {applyingJob.employment_type}
-                </span>
-                <h2
-                  id="apply-modal-title"
-                  className="mt-1.5 text-xl font-extrabold text-slate-900"
-                >
-                  Apply for {applyingJob.title}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {applyingJob.location} · Min {applyingJob.min_experience_years}{" "}
-                  yrs experience
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={closeModal}
-                className="rounded-lg border border-slate-200 px-2.5 py-1 text-sm font-bold text-slate-500 hover:bg-slate-100"
-                aria-label="Close application form"
-              >
-                ×
-              </button>
-            </div>
-
-            {submittedApp ? (
-              <div className="space-y-4 py-8 text-center">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-2xl font-bold text-emerald-700">
-                  ✓
-                </div>
-                <h3 className="text-xl font-extrabold text-slate-900">
-                  Application Submitted!
-                </h3>
-                <p className="mx-auto max-w-md text-sm text-slate-600">
-                  Thank you,{" "}
-                  <span className="font-semibold text-slate-900">
-                    {submittedApp.full_name}
-                  </span>
-                  . Your resume ({submittedApp.resume_filename}) has been sent to
-                  the hiring team for{" "}
-                  <span className="font-semibold text-slate-900">
-                    {submittedApp.job_title}
-                  </span>
-                  .
-                </p>
-                <p className="text-xs text-slate-400">
-                  Reference ID: {submittedApp.id}
-                </p>
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    className="rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white hover:bg-indigo-700"
-                  >
-                    Back to Open Roles
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleSubmitApplication} className="mt-5 space-y-4">
-                {submitError && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
-                    {submitError}
-                  </div>
-                )}
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                      Full Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      placeholder="e.g., Priya Sharma"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                      Email Address *
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                      Phone Number *
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+91 98765 43210"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                      Total Experience (Years)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={50}
-                      step={0.5}
-                      value={experienceYears}
-                      onChange={(e) => setExperienceYears(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                      Current City / Location
-                    </label>
-                    <input
-                      type="text"
-                      value={location}
-                      onChange={(e) => setLocation(e.target.value)}
-                      placeholder="e.g., Bengaluru, India"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                      LinkedIn / GitHub / Portfolio URL
-                    </label>
-                    <input
-                      type="url"
-                      value={portfolioUrl}
-                      onChange={(e) => setPortfolioUrl(e.target.value)}
-                      placeholder="https://linkedin.com/in/..."
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                    />
-                  </div>
-                </div>
-
-                {/* Resume Dropzone */}
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                    Upload Resume *
-                  </label>
-                  <label
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setDragOver(true);
-                    }}
-                    onDragLeave={() => setDragOver(false)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setDragOver(false);
-                      const dropped = e.dataTransfer.files?.[0];
-                      if (dropped) {
-                        setResumeFile(dropped);
-                        setSubmitError(null);
-                      }
-                    }}
-                    className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-4 py-6 text-center transition ${
-                      dragOver
-                        ? "border-indigo-500 bg-indigo-50/70"
-                        : resumeFile
-                        ? "border-emerald-300 bg-emerald-50/50"
-                        : "border-slate-300 bg-slate-50 hover:border-indigo-400"
-                    }`}
-                  >
-                    <input
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.txt,.md"
-                      className="hidden"
-                      onChange={(e) => {
-                        const chosen = e.target.files?.[0] || null;
-                        setResumeFile(chosen);
-                        setSubmitError(null);
-                      }}
-                    />
-                    {resumeFile ? (
-                      <>
-                        <p className="text-sm font-bold text-slate-900">
-                          {resumeFile.name}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-500">
-                          {(resumeFile.size / 1024).toFixed(1)} KB · Click or
-                          drop to replace
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-sm font-semibold text-slate-800">
-                          Drop your resume here or click to browse
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Supports PDF, PNG, JPG, Word (.docx), or TXT
-                        </p>
-                      </>
-                    )}
-                  </label>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                    Cover Note (Optional)
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={coverNote}
-                    onChange={(e) => setCoverNote(e.target.value)}
-                    placeholder="Briefly highlight relevant projects or why you're interested in this role..."
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm shadow-indigo-200 transition hover:bg-indigo-700 disabled:opacity-60"
-                  >
-                    {submitting ? (
-                      <>
-                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                        Submitting...
-                      </>
-                    ) : (
-                      "Submit Application"
-                    )}
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
         </div>
       )}
 

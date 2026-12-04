@@ -44,7 +44,6 @@ function JobResponsesContent() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"newest" | "score">("score");
-  const [selectedApp, setSelectedApp] = useState<ApplicationOut | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [proceedingId, setProceedingId] = useState<string | null>(null);
 
@@ -341,17 +340,22 @@ function JobResponsesContent() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredApps.map((app) => (
+                {filteredApps.map((app) => {
+                  const detailsHref = `/jobs/${encodeURIComponent(
+                    jobId
+                  )}/responses/${encodeURIComponent(app.id)}`;
+                  return (
                   <tr
                     key={app.id}
-                    className={`transition hover:bg-slate-50 ${
-                      selectedApp?.id === app.id ? "bg-indigo-50/50" : ""
-                    }`}
+                    className="transition hover:bg-slate-50"
                   >
                     <td className="py-3.5 pr-4">
-                      <p className="font-bold text-slate-900">
+                      <Link
+                        href={detailsHref}
+                        className="font-bold text-slate-900 transition hover:text-indigo-600 hover:underline"
+                      >
                         {app.full_name}
-                      </p>
+                      </Link>
                       <p className="text-[11px] text-slate-500">
                         {app.resume_filename}
                       </p>
@@ -427,134 +431,20 @@ function JobResponsesContent() {
                             ? "Downloading..."
                             : "Download Resume"}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSelectedApp(
-                              selectedApp?.id === app.id ? null : app
-                            )
-                          }
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100"
+                        <Link
+                          href={detailsHref}
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                         >
-                          {selectedApp?.id === app.id ? "Hide" : "Details"}
-                        </button>
+                          Details →
+                        </Link>
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
-
-          {/* Selected Applicant Inspector */}
-          {selectedApp && (
-            <div className="mt-4 space-y-4 rounded-2xl border border-indigo-200 bg-indigo-50/30 p-5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100 pb-3">
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {selectedApp.full_name}
-                  </h3>
-                  <p className="text-slate-600">
-                    {selectedApp.email} · {selectedApp.phone}
-                    {selectedApp.location ? ` · ${selectedApp.location}` : ""}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={proceedingId === selectedApp.id}
-                    onClick={() => handleProceed(selectedApp)}
-                    className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
-                  >
-                    {proceedingId === selectedApp.id
-                      ? "Moving..."
-                      : "Proceed to Pipeline →"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={downloadingId === selectedApp.id}
-                    onClick={() =>
-                      handleDownload(
-                        getApplicantResumeUrl(selectedApp.id),
-                        selectedApp.resume_filename,
-                        selectedApp.id
-                      )
-                    }
-                    className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
-                  >
-                    Download {selectedApp.resume_filename}
-                  </button>
-                </div>
-              </div>
-
-              {selectedApp.cover_note && (
-                <div>
-                  <p className="mb-1 font-bold text-slate-700">Cover Note</p>
-                  <p className="rounded-xl bg-white p-3 leading-relaxed text-slate-700 ring-1 ring-slate-200">
-                    {selectedApp.cover_note}
-                  </p>
-                </div>
-              )}
-
-              {selectedApp.scoring_data && (
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-xl bg-white p-3.5 ring-1 ring-slate-200">
-                    <p className="mb-2 font-bold text-emerald-800">
-                      Matched Required Skills (
-                      {selectedApp.scoring_data.matched_required_skills.length})
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedApp.scoring_data.matched_required_skills.map(
-                        (s) => (
-                          <span
-                            key={s}
-                            className="rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 ring-1 ring-emerald-200"
-                          >
-                            ✓ {s}
-                          </span>
-                        )
-                      )}
-                    </div>
-                  </div>
-                  <div className="rounded-xl bg-white p-3.5 ring-1 ring-slate-200">
-                    <p className="mb-2 font-bold text-rose-800">
-                      Missing Required Skills (
-                      {selectedApp.scoring_data.missing_required_skills.length})
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedApp.scoring_data.missing_required_skills.length ? (
-                        selectedApp.scoring_data.missing_required_skills.map(
-                          (s) => (
-                            <span
-                              key={s}
-                              className="rounded bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200"
-                            >
-                              ✕ {s}
-                            </span>
-                          )
-                        )
-                      ) : (
-                        <span className="text-emerald-700">
-                          All required skills matched!
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {selectedApp.extracted_text && (
-                <div>
-                  <p className="mb-1 font-bold text-slate-700">
-                    Extracted Resume Text
-                  </p>
-                  <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl bg-slate-900 p-3 font-mono text-[11px] text-slate-100">
-                    {selectedApp.extracted_text}
-                  </pre>
-                </div>
-              )}
-            </div>
-          )}
         </section>
       )}
     </main>

@@ -156,6 +156,7 @@ class ApplicationOut(BaseModel):
     verdict: Optional[str] = None
     scoring_data: Optional[ScoreBreakdown] = None
     extracted_text: Optional[str] = None
+    applicant_user_id: str = ""
     created_at: str
 
 
@@ -250,3 +251,27 @@ class JobPipelineResponse(BaseModel):
     job: JobPost
     rounds: List[PipelineRound] = Field(default_factory=list)
     candidates: List[PipelineCandidateOut] = Field(default_factory=list)
+
+
+CandidateStageStatus = Literal["applied", "in_progress", "hired", "rejected"]
+
+
+class CandidateApplicationTrackingOut(BaseModel):
+    application_id: str
+    job_id: str
+    job_title: str
+    department: str = ""
+    location: str = ""
+    employment_type: str = ""
+    full_name: str
+    email: str
+    resume_filename: str
+    applied_at: str
+    stage_status: CandidateStageStatus = "applied"
+    rounds: List[PipelineRound] = Field(default_factory=list)
+    current_round_id: Optional[str] = None
+    current_round_title: Optional[str] = None
+    scheduled_at: str = ""
+    interviewer: str = ""
+    meeting_link: str = ""
+    pipeline_updated_at: Optional[str] = None

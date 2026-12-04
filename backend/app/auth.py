@@ -119,3 +119,12 @@ def require_recruiter(user: UserOut = Depends(get_current_user)) -> UserOut:
             detail="Recruiter access required for this resource.",
         )
     return user
+
+
+def require_candidate(user: UserOut = Depends(get_current_user)) -> UserOut:
+    if user.role != "candidate":
+        raise HTTPException(
+            status_code=403,
+            detail="Candidate access required for this resource.",
+        )
+    return user

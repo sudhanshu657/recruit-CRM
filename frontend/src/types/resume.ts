@@ -236,3 +236,26 @@ export interface PipelineCandidateUpdatePayload {
   meeting_link?: string;
   notes?: string;
 }
+
+export type CandidateStageStatus = "applied" | "in_progress" | "hired" | "rejected";
+
+export interface CandidateApplicationTracking {
+  application_id: string;
+  job_id: string;
+  job_title: string;
+  department: string;
+  location: string;
+  employment_type: string;
+  full_name: string;
+  email: string;
+  resume_filename: string;
+  applied_at: string;
+  stage_status: CandidateStageStatus;
+  rounds: PipelineRound[];
+  current_round_id?: string | null;
+  current_round_title?: string | null;
+  scheduled_at: string;
+  interviewer: string;
+  meeting_link: string;
+  pipeline_updated_at?: string | null;
+}

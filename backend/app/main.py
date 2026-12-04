@@ -20,6 +20,7 @@ from .models import (
     BulkRankedMatch,
     BulkReportResponse,
     BulkReportSummary,
+    CandidateApplicationTrackingOut,
     JobCreateRequest,
     JobPipelineResponse,
     JobPost,
@@ -418,7 +419,7 @@ async def apply_to_job(
     portfolio_url: str = Form(""),
     cover_note: str = Form(""),
     resume: UploadFile = File(...),
-    _: UserOut = Depends(auth.get_current_user),
+    current_user: UserOut = Depends(auth.get_current_user),
 ):
     job = storage.get_job(job_id)
     if not job:
@@ -461,6 +462,7 @@ async def apply_to_job(
         resume_bytes=raw_bytes,
         scoring=scoring,
         extracted_text=extracted_text,
+        applicant_user_id=current_user.id,
     )
     return ApplicationSubmitResponse(
         application=application,
@@ -577,3 +579,10 @@ def remove_pipeline_candidate(
     if not storage.delete_pipeline_candidate(entry_id):
         raise HTTPException(status_code=404, detail="Pipeline candidate not found.")
     return {"deleted": True, "id": entry_id}
+
+
+@app.get("/api/candidate/applications", response_model=List[CandidateApplicationTrackingOut])
+def get_candidate_applications(
+    current_user: UserOut = Depends(auth.require_candidate),
+):
+    return storage.list_candidate_application_history(current_user)

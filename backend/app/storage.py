@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from .models import (
     ApplicationOut,
+    CandidateApplicationTrackingOut,
     CandidateProfile,
     JobCreateRequest,
     JobPost,
@@ -399,8 +400,15 @@ def _ensure_db_initialized() -> None:
                         verdict TEXT,
                         scoring_data JSONB,
                         extracted_text TEXT,
+                        applicant_user_id TEXT NOT NULL DEFAULT '',
                         created_at TIMESTAMPTZ NOT NULL
                     )
+                    """
+                )
+                cur.execute(
+                    """
+                    ALTER TABLE applications
+                    ADD COLUMN IF NOT EXISTS applicant_user_id TEXT NOT NULL DEFAULT ''
                     """
                 )
                 cur.execute(
@@ -678,6 +686,7 @@ def _row_to_application(row: dict) -> ApplicationOut:
         verdict=row.get("verdict"),
         scoring_data=ScoreBreakdown(**scoring_raw) if scoring_raw else None,
         extracted_text=row.get("extracted_text"),
+        applicant_user_id=row.get("applicant_user_id") or "",
         created_at=created.isoformat() if isinstance(created, datetime) else str(created),
     )
 
@@ -704,6 +713,7 @@ def save_application(
     resume_bytes: bytes,
     scoring: Optional[ScoreBreakdown] = None,
     extracted_text: Optional[str] = None,
+    applicant_user_id: str = "",
 ) -> ApplicationOut:
     app_id = f"app-{uuid.uuid4().hex[:8]}"
     now = _utc_now()
@@ -724,6 +734,7 @@ def save_application(
         verdict=scoring.verdict if scoring else None,
         scoring_data=scoring,
         extracted_text=extracted_text,
+        applicant_user_id=applicant_user_id.strip(),
         created_at=now,
     )
 
@@ -738,8 +749,9 @@ def save_application(
                         id, job_id, job_title, full_name, email, phone, location,
                         experience_years, portfolio_url, cover_note,
                         resume_filename, resume_content_type, resume_bytes,
-                        match_score, verdict, scoring_data, extracted_text, created_at
-                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        match_score, verdict, scoring_data, extracted_text,
+                        applicant_user_id, created_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """,
                     (
                         record.id,
@@ -759,6 +771,7 @@ def save_application(
                         record.verdict,
                         Jsonb(scoring.model_dump()) if scoring else None,
                         extracted_text,
+                        record.applicant_user_id,
                         record.created_at,
                     ),
                 )
@@ -790,7 +803,8 @@ def list_applications_for_job(job_id: str) -> List[ApplicationOut]:
                     SELECT id, job_id, job_title, full_name, email, phone, location,
                            experience_years, portfolio_url, cover_note,
                            resume_filename, resume_content_type,
-                           match_score, verdict, scoring_data, extracted_text, created_at
+                           match_score, verdict, scoring_data, extracted_text,
+                           applicant_user_id, created_at
                     FROM applications
                     WHERE job_id = %s
                     ORDER BY created_at DESC
@@ -1378,3 +1392,110 @@ def delete_pipeline_candidate(entry_id: str) -> bool:
         return False
     _write_local_pipeline_candidates(remaining)
     return True
+
+
+def list_candidate_application_history(user: UserOut) -> List[CandidateApplicationTrackingOut]:
+    clean_user_email = user.email.strip().lower()
+    apps: List[ApplicationOut] = []
+    pipeline_entries: List[PipelineCandidateOut] = []
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, job_id, job_title, full_name, email, phone, location,
+                           experience_years, portfolio_url, cover_note,
+                           resume_filename, resume_content_type,
+                           match_score, verdict, scoring_data, extracted_text,
+                           applicant_user_id, created_at
+                    FROM applications
+                    WHERE applicant_user_id = %s OR LOWER(email) = %s
+                    ORDER BY created_at DESC
+                    """,
+                    (user.id, clean_user_email),
+                )
+                apps = [_row_to_application(row) for row in cur.fetchall()]
+                if apps:
+                    app_ids = [a.id for a in apps]
+                    app_emails = list({clean_user_email, *(a.email.strip().lower() for a in apps if a.email.strip())})
+                    cur.execute(
+                        """
+                        SELECT * FROM pipeline_candidates
+                        WHERE source_id = ANY(%s) OR LOWER(email) = ANY(%s)
+                        ORDER BY updated_at DESC
+                        """,
+                        (app_ids, app_emails),
+                    )
+                    pipeline_entries = [_row_to_pipeline_candidate(row) for row in cur.fetchall()]
+    else:
+        all_apps = _read_local_applications()
+        apps = [
+            a
+            for a in all_apps
+            if a.applicant_user_id == user.id or a.email.strip().lower() == clean_user_email
+        ]
+        pipeline_entries = _read_local_pipeline_candidates()
+
+    if not apps:
+        return []
+
+    jobs_by_id = {j.id: j for j in list_jobs()}
+    rounds_cache: Dict[str, List[PipelineRound]] = {}
+    out: List[CandidateApplicationTrackingOut] = []
+
+    for app in apps:
+        job_meta = jobs_by_id.get(app.job_id)
+
+        app_email = app.email.strip().lower()
+        matched_pipe: Optional[PipelineCandidateOut] = None
+        for entry in pipeline_entries:
+            if entry.job_id != app.job_id:
+                continue
+            if entry.source_id and entry.source_id == app.id:
+                matched_pipe = entry
+                break
+        if matched_pipe is None:
+            for entry in pipeline_entries:
+                if entry.job_id != app.job_id:
+                    continue
+                entry_email = entry.email.strip().lower()
+                if entry_email and (entry_email == app_email or entry_email == clean_user_email):
+                    matched_pipe = entry
+                    break
+
+        visible_rounds: List[PipelineRound] = []
+        current_round_title: Optional[str] = None
+        if matched_pipe is not None:
+            if app.job_id not in rounds_cache:
+                rounds_cache[app.job_id] = get_job_pipeline_rounds(app.job_id)
+            visible_rounds = rounds_cache[app.job_id]
+            round_lookup = {r.id: r.title for r in visible_rounds}
+            current_round_title = round_lookup.get(matched_pipe.current_round_id)
+
+        out.append(
+            CandidateApplicationTrackingOut(
+                application_id=app.id,
+                job_id=app.job_id,
+                job_title=job_meta.title if job_meta else app.job_title,
+                department=job_meta.department if job_meta else "",
+                location=job_meta.location if job_meta else app.location,
+                employment_type=job_meta.employment_type if job_meta else "",
+                full_name=app.full_name,
+                email=app.email,
+                resume_filename=app.resume_filename,
+                applied_at=app.created_at,
+                stage_status=matched_pipe.status if matched_pipe else "applied",
+                rounds=visible_rounds,
+                current_round_id=matched_pipe.current_round_id if matched_pipe else None,
+                current_round_title=current_round_title,
+                scheduled_at=matched_pipe.scheduled_at if matched_pipe else "",
+                interviewer=matched_pipe.interviewer if matched_pipe else "",
+                meeting_link=matched_pipe.meeting_link if matched_pipe else "",
+                pipeline_updated_at=matched_pipe.updated_at if matched_pipe else None,
+            )
+        )
+
+    return out
