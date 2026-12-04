@@ -19,6 +19,10 @@ from .models import (
     JobTemplate,
     JobUpdateRequest,
     ParseAndScoreResponse,
+    PipelineCandidateOut,
+    PipelineCandidateUpdateRequest,
+    PipelineRound,
+    ProceedCandidateRequest,
     ScoreBreakdown,
     UserOut,
     UserRole,
@@ -33,6 +37,8 @@ RESULTS_FILE = DATA_DIR / "results.json"
 APPLICATIONS_FILE = DATA_DIR / "applications.json"
 RESUMES_DIR = DATA_DIR / "resumes"
 USERS_FILE = DATA_DIR / "users.json"
+PIPELINES_FILE = DATA_DIR / "pipelines.json"
+PIPELINE_CANDIDATES_FILE = DATA_DIR / "pipeline_candidates.json"
 
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
@@ -420,6 +426,43 @@ def _ensure_db_initialized() -> None:
                     """
                     CREATE INDEX IF NOT EXISTS idx_users_email
                     ON users (email)
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS job_pipelines (
+                        job_id TEXT PRIMARY KEY,
+                        rounds JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS pipeline_candidates (
+                        id TEXT PRIMARY KEY,
+                        job_id TEXT NOT NULL,
+                        candidate_name TEXT NOT NULL,
+                        email TEXT NOT NULL DEFAULT '',
+                        phone TEXT NOT NULL DEFAULT '',
+                        match_score INTEGER,
+                        source TEXT NOT NULL DEFAULT 'screener',
+                        source_id TEXT NOT NULL DEFAULT '',
+                        current_round_id TEXT NOT NULL,
+                        status TEXT NOT NULL DEFAULT 'in_progress',
+                        scheduled_at TEXT NOT NULL DEFAULT '',
+                        interviewer TEXT NOT NULL DEFAULT '',
+                        meeting_link TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_pipeline_candidates_job
+                    ON pipeline_candidates (job_id, created_at DESC)
                     """
                 )
 
@@ -940,3 +983,398 @@ def get_user_by_id(user_id: str) -> Optional[UserOut]:
         if row["id"] == user_id:
             return _row_to_user(row)
     return None
+
+
+def default_pipeline_rounds() -> List[PipelineRound]:
+    return [
+        PipelineRound(
+            id="round-phone",
+            title="Phone Screening",
+            round_type="Phone Call",
+            description="Initial 15-minute phone call to verify availability, communication, and role interest.",
+        ),
+        PipelineRound(
+            id="round-tech-test",
+            title="Technical Assessment",
+            round_type="Technical Assessment",
+            description="Hands-on coding or problem-solving assignment tailored to the role's core skills.",
+        ),
+        PipelineRound(
+            id="round-virtual",
+            title="Virtual Technical Interview",
+            round_type="Virtual Interview",
+            description="Live technical deep-dive covering architecture, past projects, and system skills.",
+        ),
+        PipelineRound(
+            id="round-hr",
+            title="HR & Final Offer",
+            round_type="HR Round",
+            description="Culture fit discussion, compensation alignment, and final offer approval.",
+        ),
+    ]
+
+
+def _read_local_pipelines() -> Dict[str, List[dict]]:
+    if not PIPELINES_FILE.exists():
+        return {}
+    return json.loads(PIPELINES_FILE.read_text(encoding="utf-8"))
+
+
+def _write_local_pipelines(data: Dict[str, List[dict]]) -> None:
+    _ensure_data_dir()
+    PIPELINES_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def _read_local_pipeline_candidates() -> List[PipelineCandidateOut]:
+    if not PIPELINE_CANDIDATES_FILE.exists():
+        return []
+    raw = json.loads(PIPELINE_CANDIDATES_FILE.read_text(encoding="utf-8"))
+    return [PipelineCandidateOut(**item) for item in raw]
+
+
+def _write_local_pipeline_candidates(items: List[PipelineCandidateOut]) -> None:
+    _ensure_data_dir()
+    PIPELINE_CANDIDATES_FILE.write_text(
+        json.dumps([item.model_dump() for item in items], indent=2),
+        encoding="utf-8",
+    )
+
+
+def _row_to_pipeline_candidate(row: dict) -> PipelineCandidateOut:
+    created = row["created_at"]
+    updated = row["updated_at"]
+    return PipelineCandidateOut(
+        id=row["id"],
+        job_id=row["job_id"],
+        candidate_name=row["candidate_name"],
+        email=row.get("email") or "",
+        phone=row.get("phone") or "",
+        match_score=row.get("match_score"),
+        source=row.get("source") or "screener",
+        source_id=row.get("source_id") or "",
+        current_round_id=row["current_round_id"],
+        status=row.get("status") or "in_progress",
+        scheduled_at=row.get("scheduled_at") or "",
+        interviewer=row.get("interviewer") or "",
+        meeting_link=row.get("meeting_link") or "",
+        notes=row.get("notes") or "",
+        created_at=created.isoformat() if isinstance(created, datetime) else str(created),
+        updated_at=updated.isoformat() if isinstance(updated, datetime) else str(updated),
+    )
+
+
+def get_job_pipeline_rounds(job_id: str) -> List[PipelineRound]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT rounds FROM job_pipelines WHERE job_id = %s",
+                    (job_id,),
+                )
+                row = cur.fetchone()
+                if row and row.get("rounds"):
+                    return [PipelineRound(**r) for r in row["rounds"]]
+                seeded = default_pipeline_rounds()
+                cur.execute(
+                    """
+                    INSERT INTO job_pipelines (job_id, rounds, updated_at)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (job_id) DO NOTHING
+                    """,
+                    (job_id, Jsonb([r.model_dump() for r in seeded]), _utc_now()),
+                )
+            conn.commit()
+        return seeded
+
+    all_pipelines = _read_local_pipelines()
+    if job_id in all_pipelines and all_pipelines[job_id]:
+        return [PipelineRound(**r) for r in all_pipelines[job_id]]
+    seeded = default_pipeline_rounds()
+    all_pipelines[job_id] = [r.model_dump() for r in seeded]
+    _write_local_pipelines(all_pipelines)
+    return seeded
+
+
+def save_job_pipeline_rounds(job_id: str, rounds: List[PipelineRound]) -> List[PipelineRound]:
+    cleaned: List[PipelineRound] = []
+    seen_ids = set()
+    for r in rounds:
+        rid = (r.id or f"round-{uuid.uuid4().hex[:6]}").strip()
+        if rid in seen_ids:
+            rid = f"round-{uuid.uuid4().hex[:6]}"
+        seen_ids.add(rid)
+        cleaned.append(
+            PipelineRound(
+                id=rid,
+                title=r.title.strip(),
+                round_type=r.round_type.strip() or "Interview",
+                description=r.description.strip(),
+            )
+        )
+
+    valid_ids = {r.id for r in cleaned}
+    first_round_id = cleaned[0].id
+    now = _utc_now()
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO job_pipelines (job_id, rounds, updated_at)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (job_id) DO UPDATE
+                    SET rounds = EXCLUDED.rounds, updated_at = EXCLUDED.updated_at
+                    """,
+                    (job_id, Jsonb([r.model_dump() for r in cleaned]), now),
+                )
+                # Ensure any candidate sitting in a deleted round moves safely to Round 1
+                cur.execute(
+                    """
+                    UPDATE pipeline_candidates
+                    SET current_round_id = %s, updated_at = %s
+                    WHERE job_id = %s AND NOT (current_round_id = ANY(%s))
+                    """,
+                    (first_round_id, now, job_id, list(valid_ids)),
+                )
+            conn.commit()
+        return cleaned
+
+    all_pipelines = _read_local_pipelines()
+    all_pipelines[job_id] = [r.model_dump() for r in cleaned]
+    _write_local_pipelines(all_pipelines)
+
+    candidates = _read_local_pipeline_candidates()
+    changed = False
+    for c in candidates:
+        if c.job_id == job_id and c.current_round_id not in valid_ids:
+            c.current_round_id = first_round_id
+            c.updated_at = now
+            changed = True
+    if changed:
+        _write_local_pipeline_candidates(candidates)
+    return cleaned
+
+
+def list_pipeline_candidates(job_id: str) -> List[PipelineCandidateOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM pipeline_candidates WHERE job_id = %s ORDER BY created_at DESC",
+                    (job_id,),
+                )
+                return [_row_to_pipeline_candidate(row) for row in cur.fetchall()]
+
+    return [c for c in _read_local_pipeline_candidates() if c.job_id == job_id]
+
+
+def proceed_candidate_to_pipeline(
+    job_id: str,
+    payload: ProceedCandidateRequest,
+) -> PipelineCandidateOut:
+    rounds = get_job_pipeline_rounds(job_id)
+    first_round_id = rounds[0].id
+    now = _utc_now()
+    clean_source_id = payload.source_id.strip()
+    clean_email = payload.email.strip().lower()
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                if clean_source_id:
+                    cur.execute(
+                        "SELECT * FROM pipeline_candidates WHERE job_id = %s AND source_id = %s",
+                        (job_id, clean_source_id),
+                    )
+                    existing = cur.fetchone()
+                    if existing:
+                        return _row_to_pipeline_candidate(existing)
+                elif clean_email:
+                    cur.execute(
+                        "SELECT * FROM pipeline_candidates WHERE job_id = %s AND LOWER(email) = %s",
+                        (job_id, clean_email),
+                    )
+                    existing = cur.fetchone()
+                    if existing:
+                        return _row_to_pipeline_candidate(existing)
+
+                entry = PipelineCandidateOut(
+                    id=f"plc-{uuid.uuid4().hex[:8]}",
+                    job_id=job_id,
+                    candidate_name=payload.candidate_name.strip(),
+                    email=payload.email.strip(),
+                    phone=payload.phone.strip(),
+                    match_score=payload.match_score,
+                    source=payload.source.strip() or "screener",
+                    source_id=clean_source_id,
+                    current_round_id=first_round_id,
+                    status="in_progress",
+                    created_at=now,
+                    updated_at=now,
+                )
+                cur.execute(
+                    """
+                    INSERT INTO pipeline_candidates (
+                        id, job_id, candidate_name, email, phone, match_score,
+                        source, source_id, current_round_id, status,
+                        scheduled_at, interviewer, meeting_link, notes, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        entry.id,
+                        entry.job_id,
+                        entry.candidate_name,
+                        entry.email,
+                        entry.phone,
+                        entry.match_score,
+                        entry.source,
+                        entry.source_id,
+                        entry.current_round_id,
+                        entry.status,
+                        entry.scheduled_at,
+                        entry.interviewer,
+                        entry.meeting_link,
+                        entry.notes,
+                        entry.created_at,
+                        entry.updated_at,
+                    ),
+                )
+            conn.commit()
+        return entry
+
+    items = _read_local_pipeline_candidates()
+    for item in items:
+        if item.job_id == job_id and (
+            (clean_source_id and item.source_id == clean_source_id)
+            or (clean_email and item.email.strip().lower() == clean_email)
+        ):
+            return item
+
+    entry = PipelineCandidateOut(
+        id=f"plc-{uuid.uuid4().hex[:8]}",
+        job_id=job_id,
+        candidate_name=payload.candidate_name.strip(),
+        email=payload.email.strip(),
+        phone=payload.phone.strip(),
+        match_score=payload.match_score,
+        source=payload.source.strip() or "screener",
+        source_id=clean_source_id,
+        current_round_id=first_round_id,
+        status="in_progress",
+        created_at=now,
+        updated_at=now,
+    )
+    items.insert(0, entry)
+    _write_local_pipeline_candidates(items)
+    return entry
+
+
+def update_pipeline_candidate(
+    entry_id: str,
+    payload: PipelineCandidateUpdateRequest,
+) -> Optional[PipelineCandidateOut]:
+    now = _utc_now()
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM pipeline_candidates WHERE id = %s",
+                    (entry_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                existing = _row_to_pipeline_candidate(row)
+                next_round = payload.current_round_id if payload.current_round_id is not None else existing.current_round_id
+                next_status = payload.status if payload.status is not None else existing.status
+                next_sched = payload.scheduled_at if payload.scheduled_at is not None else existing.scheduled_at
+                next_interviewer = payload.interviewer if payload.interviewer is not None else existing.interviewer
+                next_link = payload.meeting_link if payload.meeting_link is not None else existing.meeting_link
+                next_notes = payload.notes if payload.notes is not None else existing.notes
+
+                cur.execute(
+                    """
+                    UPDATE pipeline_candidates
+                    SET current_round_id = %s,
+                        status = %s,
+                        scheduled_at = %s,
+                        interviewer = %s,
+                        meeting_link = %s,
+                        notes = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (
+                        next_round,
+                        next_status,
+                        next_sched,
+                        next_interviewer,
+                        next_link,
+                        next_notes,
+                        now,
+                        entry_id,
+                    ),
+                )
+                updated_row = cur.fetchone()
+            conn.commit()
+            return _row_to_pipeline_candidate(updated_row) if updated_row else None
+
+    items = _read_local_pipeline_candidates()
+    for idx, existing in enumerate(items):
+        if existing.id == entry_id:
+            updated = PipelineCandidateOut(
+                id=existing.id,
+                job_id=existing.job_id,
+                candidate_name=existing.candidate_name,
+                email=existing.email,
+                phone=existing.phone,
+                match_score=existing.match_score,
+                source=existing.source,
+                source_id=existing.source_id,
+                current_round_id=payload.current_round_id if payload.current_round_id is not None else existing.current_round_id,
+                status=payload.status if payload.status is not None else existing.status,
+                scheduled_at=payload.scheduled_at if payload.scheduled_at is not None else existing.scheduled_at,
+                interviewer=payload.interviewer if payload.interviewer is not None else existing.interviewer,
+                meeting_link=payload.meeting_link if payload.meeting_link is not None else existing.meeting_link,
+                notes=payload.notes if payload.notes is not None else existing.notes,
+                created_at=existing.created_at,
+                updated_at=now,
+            )
+            items[idx] = updated
+            _write_local_pipeline_candidates(items)
+            return updated
+    return None
+
+
+def delete_pipeline_candidate(entry_id: str) -> bool:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM pipeline_candidates WHERE id = %s",
+                    (entry_id,),
+                )
+                deleted = cur.rowcount > 0
+            conn.commit()
+            return deleted
+
+    items = _read_local_pipeline_candidates()
+    remaining = [item for item in items if item.id != entry_id]
+    if len(remaining) == len(items):
+        return False
+    _write_local_pipeline_candidates(remaining)
+    return True

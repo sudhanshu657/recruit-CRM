@@ -5,11 +5,16 @@ import type {
   BulkReportResponse,
   HealthResponse,
   JobPayload,
+  JobPipelineResponse,
   JobPost,
   JobTemplate,
   KaggleHealthResponse,
   LoginPayload,
   ParseAndScoreResponse,
+  PipelineCandidateOut,
+  PipelineCandidateUpdatePayload,
+  PipelineRound,
+  ProceedCandidatePayload,
   SignupPayload,
   UserOut,
 } from "@/types/resume";
@@ -295,4 +300,74 @@ export async function downloadAuthenticatedFile(
   a.click();
   a.remove();
   URL.revokeObjectURL(objectUrl);
+}
+
+export async function fetchJobPipeline(
+  jobId: string
+): Promise<JobPipelineResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/pipeline`,
+    { cache: "no-store", headers: authHeaders() }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function saveJobPipelineRounds(
+  jobId: string,
+  rounds: PipelineRound[]
+): Promise<JobPipelineResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/pipeline`,
+    {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ rounds }),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function proceedCandidateToPipeline(
+  jobId: string,
+  payload: ProceedCandidatePayload
+): Promise<PipelineCandidateOut> {
+  const res = await fetch(
+    `${API_BASE}/api/jobs/${encodeURIComponent(jobId)}/pipeline/proceed`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function updatePipelineCandidate(
+  entryId: string,
+  payload: PipelineCandidateUpdatePayload
+): Promise<PipelineCandidateOut> {
+  const res = await fetch(
+    `${API_BASE}/api/pipeline-candidates/${encodeURIComponent(entryId)}`,
+    {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function removePipelineCandidate(entryId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/pipeline-candidates/${encodeURIComponent(entryId)}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { RoleGuard } from "@/components/RoleGuard";
 import {
@@ -10,6 +10,7 @@ import {
   fetchJobs,
   getApplicantResumeUrl,
   getDownloadAllResumesUrl,
+  proceedCandidateToPipeline,
 } from "@/lib/api";
 import type { ApplicationOut, JobPost } from "@/types/resume";
 
@@ -33,6 +34,7 @@ function scoreBadgeStyle(score: number | null | undefined): string {
 
 function JobResponsesContent() {
   const params = useParams<{ jobId: string }>();
+  const router = useRouter();
   const jobId = decodeURIComponent(params.jobId || "");
 
   const [job, setJob] = useState<JobPost | null>(null);
@@ -44,6 +46,28 @@ function JobResponsesContent() {
   const [sortBy, setSortBy] = useState<"newest" | "score">("score");
   const [selectedApp, setSelectedApp] = useState<ApplicationOut | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [proceedingId, setProceedingId] = useState<string | null>(null);
+
+  const handleProceed = async (app: ApplicationOut) => {
+    setProceedingId(app.id);
+    setError(null);
+    try {
+      await proceedCandidateToPipeline(jobId, {
+        candidate_name: app.full_name,
+        email: app.email,
+        phone: app.phone,
+        match_score: app.match_score ?? null,
+        source: "application",
+        source_id: app.id,
+      });
+      router.push(`/jobs/${encodeURIComponent(jobId)}/pipeline`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to move candidate to pipeline."
+      );
+      setProceedingId(null);
+    }
+  };
 
   const handleDownload = async (url: string, fallbackName: string, key: string) => {
     setDownloadingId(key);
@@ -205,6 +229,12 @@ function JobResponsesContent() {
               </button>
             </>
           )}
+          <Link
+            href={`/jobs/${encodeURIComponent(jobId)}/pipeline`}
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-600 hover:text-white"
+          >
+            View Pipeline →
+          </Link>
           <Link
             href="/jobs"
             className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
@@ -375,6 +405,14 @@ function JobResponsesContent() {
                       <div className="inline-flex flex-wrap justify-end gap-2">
                         <button
                           type="button"
+                          disabled={proceedingId === app.id}
+                          onClick={() => handleProceed(app)}
+                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                        >
+                          {proceedingId === app.id ? "Moving..." : "Proceed →"}
+                        </button>
+                        <button
+                          type="button"
                           disabled={downloadingId === app.id}
                           onClick={() =>
                             handleDownload(
@@ -421,20 +459,32 @@ function JobResponsesContent() {
                     {selectedApp.location ? ` · ${selectedApp.location}` : ""}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={downloadingId === selectedApp.id}
-                  onClick={() =>
-                    handleDownload(
-                      getApplicantResumeUrl(selectedApp.id),
-                      selectedApp.resume_filename,
-                      selectedApp.id
-                    )
-                  }
-                  className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
-                >
-                  Download {selectedApp.resume_filename}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={proceedingId === selectedApp.id}
+                    onClick={() => handleProceed(selectedApp)}
+                    className="rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {proceedingId === selectedApp.id
+                      ? "Moving..."
+                      : "Proceed to Pipeline →"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingId === selectedApp.id}
+                    onClick={() =>
+                      handleDownload(
+                        getApplicantResumeUrl(selectedApp.id),
+                        selectedApp.resume_filename,
+                        selectedApp.id
+                      )
+                    }
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+                  >
+                    Download {selectedApp.resume_filename}
+                  </button>
+                </div>
               </div>
 
               {selectedApp.cover_note && (

@@ -21,6 +21,7 @@ from .models import (
     BulkReportResponse,
     BulkReportSummary,
     JobCreateRequest,
+    JobPipelineResponse,
     JobPost,
     JobTemplate,
     JobUpdateRequest,
@@ -28,6 +29,10 @@ from .models import (
     KaggleHealthResponse,
     LoginRequest,
     ParseAndScoreResponse,
+    PipelineCandidateOut,
+    PipelineCandidateUpdateRequest,
+    PipelineUpdateRequest,
+    ProceedCandidateRequest,
     SignupRequest,
     UserOut,
 )
@@ -511,3 +516,64 @@ def download_all_job_resumes(
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{zip_slug}_resumes.zip"'},
     )
+
+
+@app.get("/api/jobs/{job_id}/pipeline", response_model=JobPipelineResponse)
+def get_job_pipeline(
+    job_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job post not found.")
+    rounds = storage.get_job_pipeline_rounds(job_id)
+    candidates = storage.list_pipeline_candidates(job_id)
+    return JobPipelineResponse(job=job, rounds=rounds, candidates=candidates)
+
+
+@app.put("/api/jobs/{job_id}/pipeline", response_model=JobPipelineResponse)
+def update_job_pipeline(
+    job_id: str,
+    payload: PipelineUpdateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job post not found.")
+    rounds = storage.save_job_pipeline_rounds(job_id, payload.rounds)
+    candidates = storage.list_pipeline_candidates(job_id)
+    return JobPipelineResponse(job=job, rounds=rounds, candidates=candidates)
+
+
+@app.post("/api/jobs/{job_id}/pipeline/proceed", response_model=PipelineCandidateOut, status_code=201)
+def proceed_to_pipeline(
+    job_id: str,
+    payload: ProceedCandidateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job post not found.")
+    return storage.proceed_candidate_to_pipeline(job_id, payload)
+
+
+@app.patch("/api/pipeline-candidates/{entry_id}", response_model=PipelineCandidateOut)
+def patch_pipeline_candidate(
+    entry_id: str,
+    payload: PipelineCandidateUpdateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    updated = storage.update_pipeline_candidate(entry_id, payload)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Pipeline candidate not found.")
+    return updated
+
+
+@app.delete("/api/pipeline-candidates/{entry_id}")
+def remove_pipeline_candidate(
+    entry_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    if not storage.delete_pipeline_candidate(entry_id):
+        raise HTTPException(status_code=404, detail="Pipeline candidate not found.")
+    return {"deleted": True, "id": entry_id}

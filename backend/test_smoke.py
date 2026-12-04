@@ -15,13 +15,27 @@ from backend.app.main import (
     download_application_resume,
     get_application_counts,
     get_job_applications,
+    get_job_pipeline,
     get_jobs,
     get_templates,
     health,
     login,
+    patch_pipeline_candidate,
+    proceed_to_pipeline,
+    remove_pipeline_candidate,
     signup,
+    update_job_pipeline,
 )
-from backend.app.models import JobCreateRequest, LoginRequest, ParseAndScoreResponse, SignupRequest
+from backend.app.models import (
+    JobCreateRequest,
+    LoginRequest,
+    ParseAndScoreResponse,
+    PipelineCandidateUpdateRequest,
+    PipelineRound,
+    PipelineUpdateRequest,
+    ProceedCandidateRequest,
+    SignupRequest,
+)
 from backend.app.resume_parser import extract_resume_text
 
 
@@ -224,6 +238,75 @@ def main() -> None:
                 assert len(names) == 1
                 assert zf.read(names[0]) == app_resume_bytes
             print("APPLICATIONS & ZIP EXPORT:", len(apps_for_job), "zip entries:", names)
+
+            # Verify Hiring Pipeline workflow: default rounds -> customize rounds -> proceed -> schedule/move/hire -> remove
+            default_pipe = get_job_pipeline(created.id, rec_auth.user)
+            assert len(default_pipe.rounds) == 4, default_pipe.rounds
+            assert default_pipe.candidates == []
+
+            custom_rounds = [
+                PipelineRound(id="round-phone", title="Phone Screening", round_type="Phone Call", description="Quick intro call"),
+                PipelineRound(id="round-tech", title="Technical Assessment", round_type="Technical", description="System & coding check"),
+                PipelineRound(id="round-hr", title="HR & Offer", round_type="HR Round", description="Final culture & offer"),
+            ]
+            updated_pipe = update_job_pipeline(created.id, PipelineUpdateRequest(rounds=custom_rounds), rec_auth.user)
+            assert [r.id for r in updated_pipe.rounds] == ["round-phone", "round-tech", "round-hr"]
+
+            proceeded = proceed_to_pipeline(
+                created.id,
+                ProceedCandidateRequest(
+                    candidate_name="Priya Sharma",
+                    email="priya@example.com",
+                    phone="+91 9876543210",
+                    match_score=88,
+                    source="application",
+                    source_id=saved_app.id,
+                ),
+                rec_auth.user,
+            )
+            assert proceeded.current_round_id == "round-phone"
+            assert proceeded.status == "in_progress"
+
+            # Proceeding same candidate again should be idempotent
+            proceeded_again = proceed_to_pipeline(
+                created.id,
+                ProceedCandidateRequest(
+                    candidate_name="Priya Sharma",
+                    email="priya@example.com",
+                    phone="+91 9876543210",
+                    match_score=88,
+                    source="application",
+                    source_id=saved_app.id,
+                ),
+                rec_auth.user,
+            )
+            assert proceeded_again.id == proceeded.id
+
+            moved = patch_pipeline_candidate(
+                proceeded.id,
+                PipelineCandidateUpdateRequest(
+                    current_round_id="round-tech",
+                    status="in_progress",
+                    scheduled_at="2026-12-10T11:30",
+                    interviewer="Alex Rivera",
+                    meeting_link="https://meet.google.com/abc-defg-hij",
+                    notes="Strong FastAPI fundamentals",
+                ),
+                rec_auth.user,
+            )
+            assert moved.current_round_id == "round-tech"
+            assert moved.interviewer == "Alex Rivera"
+
+            hired = patch_pipeline_candidate(
+                proceeded.id,
+                PipelineCandidateUpdateRequest(current_round_id="round-hr", status="hired"),
+                rec_auth.user,
+            )
+            assert hired.status == "hired"
+
+            removed_pipe_cand = remove_pipeline_candidate(proceeded.id, rec_auth.user)
+            assert removed_pipe_cand["deleted"] is True
+            print("HIRING PIPELINE:", len(updated_pipe.rounds), "rounds, proceeded/scheduled/hired/removed OK")
             print("ALL SMOKE CHECKS PASSED")
         finally:
             db_url = storage._database_url()
@@ -231,6 +314,8 @@ def main() -> None:
                 import psycopg
                 with psycopg.connect(db_url) as conn:
                     with conn.cursor() as cur:
+                        cur.execute("DELETE FROM pipeline_candidates WHERE job_id = %s", (created.id,))
+                        cur.execute("DELETE FROM job_pipelines WHERE job_id = %s", (created.id,))
                         cur.execute("DELETE FROM applications WHERE job_id = %s", (created.id,))
                     conn.commit()
             deleted = delete_job(created.id, rec_auth.user)

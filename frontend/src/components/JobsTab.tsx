@@ -521,6 +521,12 @@ export function JobsTab({
                           {applicationCounts[job.id] ?? 0}
                         </span>
                       </Link>
+                      <Link
+                        href={`/jobs/${encodeURIComponent(job.id)}/pipeline`}
+                        className="inline-flex items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-600 hover:text-white"
+                      >
+                        Pipeline
+                      </Link>
                       <button
                         type="button"
                         onClick={() => onSelectJobForScoring(job.id)}

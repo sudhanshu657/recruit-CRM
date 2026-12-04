@@ -184,3 +184,55 @@ export interface LoginPayload {
   email: string;
   password: string;
 }
+
+export type PipelineCandidateStatus = "in_progress" | "hired" | "rejected";
+
+export interface PipelineRound {
+  id: string;
+  title: string;
+  round_type: string;
+  description: string;
+}
+
+export interface PipelineCandidateOut {
+  id: string;
+  job_id: string;
+  candidate_name: string;
+  email: string;
+  phone: string;
+  match_score?: number | null;
+  source: string;
+  source_id: string;
+  current_round_id: string;
+  status: PipelineCandidateStatus;
+  scheduled_at: string;
+  interviewer: string;
+  meeting_link: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobPipelineResponse {
+  job: JobPost;
+  rounds: PipelineRound[];
+  candidates: PipelineCandidateOut[];
+}
+
+export interface ProceedCandidatePayload {
+  candidate_name: string;
+  email?: string;
+  phone?: string;
+  match_score?: number | null;
+  source?: string;
+  source_id?: string;
+}
+
+export interface PipelineCandidateUpdatePayload {
+  current_round_id?: string;
+  status?: PipelineCandidateStatus;
+  scheduled_at?: string;
+  interviewer?: string;
+  meeting_link?: string;
+  notes?: string;
+}

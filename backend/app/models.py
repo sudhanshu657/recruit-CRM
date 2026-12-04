@@ -193,3 +193,60 @@ class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+
+
+PipelineCandidateStatus = Literal["in_progress", "hired", "rejected"]
+
+
+class PipelineRound(BaseModel):
+    id: str
+    title: str = Field(..., min_length=1, max_length=100)
+    round_type: str = Field(default="Interview", max_length=60)
+    description: str = Field(default="", max_length=400)
+
+
+class PipelineUpdateRequest(BaseModel):
+    rounds: List[PipelineRound] = Field(..., min_length=1)
+
+
+class ProceedCandidateRequest(BaseModel):
+    candidate_name: str = Field(..., min_length=1, max_length=140)
+    email: str = ""
+    phone: str = ""
+    match_score: Optional[int] = None
+    source: str = "screener"
+    source_id: str = ""
+
+
+class PipelineCandidateOut(BaseModel):
+    id: str
+    job_id: str
+    candidate_name: str
+    email: str = ""
+    phone: str = ""
+    match_score: Optional[int] = None
+    source: str = "screener"
+    source_id: str = ""
+    current_round_id: str
+    status: PipelineCandidateStatus = "in_progress"
+    scheduled_at: str = ""
+    interviewer: str = ""
+    meeting_link: str = ""
+    notes: str = ""
+    created_at: str
+    updated_at: str
+
+
+class PipelineCandidateUpdateRequest(BaseModel):
+    current_round_id: Optional[str] = None
+    status: Optional[PipelineCandidateStatus] = None
+    scheduled_at: Optional[str] = None
+    interviewer: Optional[str] = None
+    meeting_link: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class JobPipelineResponse(BaseModel):
+    job: JobPost
+    rounds: List[PipelineRound] = Field(default_factory=list)
+    candidates: List[PipelineCandidateOut] = Field(default_factory=list)

@@ -1,7 +1,12 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { bulkParseAndScoreResumes, testKaggleEndpoint } from "@/lib/api";
+import {
+  bulkParseAndScoreResumes,
+  proceedCandidateToPipeline,
+  testKaggleEndpoint,
+} from "@/lib/api";
 import type {
   BulkRankedMatch,
   BulkReportResponse,
@@ -86,6 +91,7 @@ export function BulkReportView({
   selectedJobId,
   onChangeJobId,
 }: BulkReportViewProps) {
+  const router = useRouter();
   const [files, setFiles] = useState<File[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [topN, setTopN] = useState<number>(3);
@@ -107,6 +113,30 @@ export function BulkReportView({
   const [inspectedRow, setInspectedRow] = useState<BulkRankedMatch | null>(
     null
   );
+  const [proceedingId, setProceedingId] = useState<string | null>(null);
+
+  const handleProceed = async (item: BulkRankedMatch["result"]) => {
+    setProceedingId(item.result_id);
+    setError(null);
+    try {
+      await proceedCandidateToPipeline(item.job_id, {
+        candidate_name: item.candidate.name,
+        email: item.candidate.email || "",
+        phone: item.candidate.phone || "",
+        match_score: item.scoring.overall_score,
+        source: "screener",
+        source_id: item.result_id,
+      });
+      router.push(`/jobs/${encodeURIComponent(item.job_id)}/pipeline`);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to move candidate to pipeline."
+      );
+      setProceedingId(null);
+    }
+  };
 
   const selectedJob = jobs.find((j) => j.id === selectedJobId) || jobs[0];
 
@@ -676,9 +706,21 @@ export function BulkReportView({
                         </div>
                       </div>
 
-                      <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-[11px] font-semibold text-indigo-700">
-                        {formatEvaluationLabel(result.scoring.engine_used)}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-[11px] font-semibold text-indigo-700">
+                          {formatEvaluationLabel(result.scoring.engine_used)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={proceedingId === result.result_id}
+                          onClick={() => handleProceed(result)}
+                          className="rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-60 print:hidden"
+                        >
+                          {proceedingId === result.result_id
+                            ? "Moving..."
+                            : "Proceed →"}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="mt-4 grid items-center gap-6 sm:grid-cols-12">
@@ -807,7 +849,8 @@ export function BulkReportView({
                       <th className="py-2.5 pr-3">Exp</th>
                       <th className="py-2.5 pr-3">Skills</th>
                       <th className="py-2.5 pr-3">Missing</th>
-                      <th className="py-2.5 text-right">Score</th>
+                      <th className="py-2.5 pr-3 text-right">Score</th>
+                      <th className="py-2.5 text-right print:hidden">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -837,10 +880,25 @@ export function BulkReportView({
                         <td className="py-3 pr-3 text-rose-600">
                           {row.result.scoring.missing_required_skills.length} missing
                         </td>
-                        <td className="py-3 text-right">
+                        <td className="py-3 pr-3 text-right">
                           <span className="inline-flex rounded-full bg-slate-900 px-2.5 py-0.5 font-bold text-white">
                             {row.result.scoring.overall_score}/100
                           </span>
+                        </td>
+                        <td className="py-3 text-right print:hidden">
+                          <button
+                            type="button"
+                            disabled={proceedingId === row.result.result_id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleProceed(row.result);
+                            }}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+                          >
+                            {proceedingId === row.result.result_id
+                              ? "..."
+                              : "Proceed →"}
+                          </button>
                         </td>
                       </tr>
                     ))}
