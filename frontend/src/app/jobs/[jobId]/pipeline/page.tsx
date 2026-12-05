@@ -5,12 +5,14 @@ import { useParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { RoleGuard } from "@/components/RoleGuard";
 import {
+  fetchAssessments,
   fetchJobPipeline,
   removePipelineCandidate,
   saveJobPipelineRounds,
   updatePipelineCandidate,
 } from "@/lib/api";
 import type {
+  AssessmentOut,
   JobPost,
   PipelineCandidateOut,
   PipelineRound,
@@ -52,6 +54,10 @@ function JobPipelineContent() {
   const [editingRounds, setEditingRounds] = useState(false);
   const [draftRounds, setDraftRounds] = useState<PipelineRound[]>([]);
   const [savingRounds, setSavingRounds] = useState(false);
+  const [assessments, setAssessments] = useState<AssessmentOut[]>([]);
+  const [assessmentPickerOpenIds, setAssessmentPickerOpenIds] = useState<
+    Record<string, boolean>
+  >({});
 
   // Drag-and-drop state
   const [draggingCandidateId, setDraggingCandidateId] = useState<string | null>(null);
@@ -69,13 +75,17 @@ function JobPipelineContent() {
   useEffect(() => {
     if (!jobId) return;
     let active = true;
-    fetchJobPipeline(jobId)
-      .then((data) => {
+    Promise.all([
+      fetchJobPipeline(jobId),
+      fetchAssessments().catch(() => [] as AssessmentOut[]),
+    ])
+      .then(([data, asmtList]) => {
         if (!active) return;
         setJob(data.job);
         setRounds(data.rounds);
         setDraftRounds(data.rounds);
         setCandidates(data.candidates);
+        setAssessments(asmtList);
         setError(null);
       })
       .catch((err) => {
@@ -425,99 +435,196 @@ function JobPipelineContent() {
           </div>
 
           <div className="space-y-3">
-            {draftRounds.map((round, idx) => (
+            {draftRounds.map((round, idx) => {
+              const showAsmtSelect =
+                Boolean(round.assessment_id) ||
+                Boolean(assessmentPickerOpenIds[round.id]);
+              return (
               <div
                 key={round.id}
-                className="grid items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-12"
+                className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4"
               >
-                <div className="flex items-center gap-2 sm:col-span-4">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
-                    {idx + 1}
-                  </span>
-                  <input
-                    type="text"
-                    value={round.title}
-                    onChange={(e) =>
-                      setDraftRounds((prev) =>
-                        prev.map((r, i) =>
-                          i === idx ? { ...r, title: e.target.value } : r
+                <div className="grid items-start gap-3 sm:grid-cols-12">
+                  <div className="flex items-center gap-2 sm:col-span-4">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                      {idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      value={round.title}
+                      onChange={(e) =>
+                        setDraftRounds((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, title: e.target.value } : r
+                          )
                         )
-                      )
-                    }
-                    placeholder="Round title"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-indigo-500"
-                  />
+                      }
+                      placeholder="Round title"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-900 outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <select
+                      value={round.round_type}
+                      onChange={(e) =>
+                        setDraftRounds((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, round_type: e.target.value } : r
+                          )
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+                    >
+                      {ROUND_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <input
+                      type="text"
+                      value={round.description}
+                      onChange={(e) =>
+                        setDraftRounds((prev) =>
+                          prev.map((r, i) =>
+                            i === idx ? { ...r, description: e.target.value } : r
+                          )
+                        )
+                      }
+                      placeholder="What happens in this round..."
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-500"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1.5 sm:col-span-2">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveDraftRound(idx, -1)}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                      title="Move up"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === draftRounds.length - 1}
+                      onClick={() => moveDraftRound(idx, 1)}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40"
+                      title="Move down"
+                    >
+                      ↓
+                    </button>
+                    <button
+                      type="button"
+                      disabled={draftRounds.length <= 1}
+                      onClick={() =>
+                        setDraftRounds((prev) =>
+                          prev.filter((_, i) => i !== idx)
+                        )
+                      }
+                      className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-40"
+                      title="Remove round"
+                    >
+                      ×
+                    </button>
+                  </div>
                 </div>
 
-                <div className="sm:col-span-3">
-                  <select
-                    value={round.round_type}
-                    onChange={(e) =>
-                      setDraftRounds((prev) =>
-                        prev.map((r, i) =>
-                          i === idx ? { ...r, round_type: e.target.value } : r
-                        )
-                      )
-                    }
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
-                  >
-                    {ROUND_TYPES.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-3">
-                  <input
-                    type="text"
-                    value={round.description}
-                    onChange={(e) =>
-                      setDraftRounds((prev) =>
-                        prev.map((r, i) =>
-                          i === idx ? { ...r, description: e.target.value } : r
-                        )
-                      )
-                    }
-                    placeholder="What happens in this round..."
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-500"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-1.5 sm:col-span-2">
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={() => moveDraftRound(idx, -1)}
-                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-                    title="Move up"
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === draftRounds.length - 1}
-                    onClick={() => moveDraftRound(idx, 1)}
-                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-40"
-                    title="Move down"
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    disabled={draftRounds.length <= 1}
-                    onClick={() =>
-                      setDraftRounds((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-40"
-                    title="Remove round"
-                  >
-                    ×
-                  </button>
+                {/* Optional Linked Assessment Row */}
+                <div className="flex flex-wrap items-center gap-2 pl-9">
+                  {showAsmtSelect ? (
+                    <>
+                      <span className="text-[11px] font-bold text-indigo-700">
+                        Assessment:
+                      </span>
+                      <select
+                        value={round.assessment_id || ""}
+                        onChange={(e) => {
+                          const chosenId = e.target.value;
+                          const chosen = assessments.find(
+                            (a) => a.id === chosenId
+                          );
+                          setDraftRounds((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    assessment_id: chosenId,
+                                    assessment_title: chosen
+                                      ? chosen.title
+                                      : "",
+                                  }
+                                : r
+                            )
+                          );
+                        }}
+                        className="min-w-[240px] rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                      >
+                        <option value="">-- Select Assessment --</option>
+                        {assessments.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.title} ({a.questions.length} Qs ·{" "}
+                            {a.duration_minutes} mins · {a.id})
+                          </option>
+                        ))}
+                      </select>
+                      {round.assessment_id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftRounds((prev) =>
+                              prev.map((r, i) =>
+                                i === idx
+                                  ? {
+                                      ...r,
+                                      assessment_id: "",
+                                      assessment_title: "",
+                                    }
+                                  : r
+                              )
+                            );
+                            setAssessmentPickerOpenIds((prev) => ({
+                              ...prev,
+                              [round.id]: false,
+                            }));
+                          }}
+                          className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                        >
+                          Remove Assessment
+                        </button>
+                      )}
+                      {assessments.length === 0 && (
+                        <Link
+                          href="/assessments"
+                          className="text-[11px] font-bold text-indigo-600 hover:underline"
+                        >
+                          Create an assessment first →
+                        </Link>
+                      )}
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAssessmentPickerOpenIds((prev) => ({
+                          ...prev,
+                          [round.id]: true,
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-50"
+                    >
+                      + Add Assessment
+                    </button>
+                  )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="mt-4 flex justify-end gap-2">
@@ -615,6 +722,16 @@ function JobPipelineContent() {
                       <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
                         {round.description}
                       </p>
+                    )}
+                    {round.assessment_id && (
+                      <Link
+                        href={`/assessments/${encodeURIComponent(
+                          round.assessment_id
+                        )}/questions`}
+                        className="mt-2 inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-600 hover:text-white"
+                      >
+                        Assessment: {round.assessment_title || round.assessment_id} ↗
+                      </Link>
                     )}
                   </div>
 

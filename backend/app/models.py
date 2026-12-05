@@ -204,6 +204,8 @@ class PipelineRound(BaseModel):
     title: str = Field(..., min_length=1, max_length=100)
     round_type: str = Field(default="Interview", max_length=60)
     description: str = Field(default="", max_length=400)
+    assessment_id: str = Field(default="", max_length=64)
+    assessment_title: str = Field(default="", max_length=160)
 
 
 class PipelineUpdateRequest(BaseModel):
@@ -275,3 +277,131 @@ class CandidateApplicationTrackingOut(BaseModel):
     interviewer: str = ""
     meeting_link: str = ""
     pipeline_updated_at: Optional[str] = None
+
+
+QuestionType = Literal["single_choice", "multiple_choice"]
+
+
+class AssessmentQuestion(BaseModel):
+    id: str = ""
+    prompt: str = Field(..., min_length=1, max_length=1000)
+    question_type: QuestionType = "single_choice"
+    options: List[str] = Field(..., min_length=2)
+    correct_options: List[int] = Field(..., min_length=1)
+    marks: int = Field(default=5, ge=1, le=1000)
+
+
+class AssessmentCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=160)
+    category: str = Field(default="Technical", max_length=80)
+    description: str = Field(default="", max_length=1000)
+    duration_minutes: int = Field(default=30, ge=5, le=240)
+    passing_marks: int = Field(default=0, ge=0, le=10000)
+    questions: List[AssessmentQuestion] = Field(default_factory=list)
+
+
+class AssessmentUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    category: Optional[str] = Field(default=None, max_length=80)
+    description: Optional[str] = Field(default=None, max_length=1000)
+    duration_minutes: Optional[int] = Field(default=None, ge=5, le=240)
+    passing_marks: Optional[int] = Field(default=None, ge=0, le=10000)
+    questions: Optional[List[AssessmentQuestion]] = None
+
+
+class AssessmentOut(BaseModel):
+    id: str
+    title: str
+    category: str = "Technical"
+    description: str = ""
+    duration_minutes: int = 30
+    passing_marks: int = 0
+    total_marks: int = 0
+    questions: List[AssessmentQuestion] = Field(default_factory=list)
+    created_by: str = ""
+    created_at: str
+    updated_at: str
+
+
+AIGenerateQuestionType = Literal["single_choice", "multiple_choice", "mixed"]
+
+
+class AssessmentGenerateRequest(BaseModel):
+    prompt: str = Field(..., min_length=2, max_length=1000)
+    num_questions: int = Field(default=5, ge=1, le=20)
+    question_type: AIGenerateQuestionType = "single_choice"
+    marks_per_question: int = Field(default=1, ge=1, le=1000)
+
+
+class AssessmentGenerateResponse(BaseModel):
+    assessment: AssessmentOut
+    added_question_ids: List[str] = Field(default_factory=list)
+    generator_used: str = "built-in-ai"
+
+
+class CandidateAssignedAssessmentOut(BaseModel):
+    assessment_id: str
+    assessment_title: str
+    description: str = ""
+    duration_minutes: int = 30
+    passing_marks: int = 0
+    total_marks: int = 0
+    question_count: int = 0
+    job_id: str
+    job_title: str
+    department: str = ""
+    round_id: str
+    round_title: str
+    round_type: str = ""
+    pipeline_entry_id: str
+    scheduled_at: str = ""
+    status: str = "pending"
+    score_obtained: Optional[int] = None
+    passed: Optional[bool] = None
+
+
+class CandidateQuestionOut(BaseModel):
+    id: str
+    prompt: str
+    question_type: QuestionType
+    options: List[str] = Field(default_factory=list)
+    marks: int = 1
+
+
+class CandidateAssessmentAttemptPaperOut(BaseModel):
+    assessment_id: str
+    assessment_title: str
+    description: str = ""
+    duration_minutes: int = 30
+    passing_marks: int = 0
+    total_marks: int = 0
+    job_id: str
+    job_title: str
+    round_id: str
+    round_title: str
+    pipeline_entry_id: str
+    questions: List[CandidateQuestionOut] = Field(default_factory=list)
+
+
+class AssessmentAnswerSubmission(BaseModel):
+    question_id: str
+    selected_options: List[int] = Field(default_factory=list)
+
+
+class AssessmentSubmitRequest(BaseModel):
+    answers: List[AssessmentAnswerSubmission] = Field(default_factory=list)
+    time_taken_seconds: int = Field(default=0, ge=0, le=86400)
+
+
+class AssessmentSubmitResultOut(BaseModel):
+    submission_id: str
+    assessment_id: str
+    assessment_title: str
+    score_obtained: int
+    total_marks: int
+    passing_marks: int
+    passed: bool
+    correct_count: int
+    total_questions: int
+    time_taken_seconds: int = 0
+    submitted_at: str

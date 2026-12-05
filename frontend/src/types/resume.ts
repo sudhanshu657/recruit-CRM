@@ -192,6 +192,8 @@ export interface PipelineRound {
   title: string;
   round_type: string;
   description: string;
+  assessment_id?: string;
+  assessment_title?: string;
 }
 
 export interface PipelineCandidateOut {
@@ -258,4 +260,118 @@ export interface CandidateApplicationTracking {
   interviewer: string;
   meeting_link: string;
   pipeline_updated_at?: string | null;
+}
+
+export type QuestionType = "single_choice" | "multiple_choice";
+
+export interface AssessmentQuestion {
+  id: string;
+  prompt: string;
+  question_type: QuestionType;
+  options: string[];
+  correct_options: number[];
+  marks: number;
+}
+
+export interface AssessmentPayload {
+  title: string;
+  category: string;
+  description: string;
+  duration_minutes: number;
+  passing_marks: number;
+  questions: AssessmentQuestion[];
+}
+
+export interface AssessmentOut extends AssessmentPayload {
+  id: string;
+  total_marks: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AIGenerateQuestionType =
+  | "single_choice"
+  | "multiple_choice"
+  | "mixed";
+
+export interface AssessmentGeneratePayload {
+  prompt: string;
+  num_questions: number;
+  question_type: AIGenerateQuestionType;
+  marks_per_question: number;
+}
+
+export interface AssessmentGenerateResponse {
+  assessment: AssessmentOut;
+  added_question_ids: string[];
+  generator_used: string;
+}
+
+export interface CandidateAssignedAssessment {
+  assessment_id: string;
+  assessment_title: string;
+  description: string;
+  duration_minutes: number;
+  passing_marks: number;
+  total_marks: number;
+  question_count: number;
+  job_id: string;
+  job_title: string;
+  department: string;
+  round_id: string;
+  round_title: string;
+  round_type: string;
+  pipeline_entry_id: string;
+  scheduled_at: string;
+  status: string;
+  score_obtained?: number | null;
+  passed?: boolean | null;
+}
+
+export interface CandidateQuestion {
+  id: string;
+  prompt: string;
+  question_type: QuestionType;
+  options: string[];
+  marks: number;
+}
+
+export interface CandidateAssessmentAttemptPaper {
+  assessment_id: string;
+  assessment_title: string;
+  description: string;
+  duration_minutes: number;
+  passing_marks: number;
+  total_marks: number;
+  job_id: string;
+  job_title: string;
+  round_id: string;
+  round_title: string;
+  pipeline_entry_id: string;
+  questions: CandidateQuestion[];
+}
+
+export interface AssessmentAnswerSubmission {
+  question_id: string;
+  selected_options: number[];
+}
+
+export interface AssessmentSubmitPayload {
+  answers: AssessmentAnswerSubmission[];
+  time_taken_seconds: number;
+}
+
+export interface AssessmentSubmitResult {
+  submission_id: string;
+  assessment_id: string;
+  assessment_title: string;
+  score_obtained: number;
+  total_marks: number;
+  passing_marks: number;
+  passed: boolean;
+  correct_count: number;
+  total_questions: number;
+  time_taken_seconds: number;
+  submitted_at: string;
 }

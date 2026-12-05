@@ -18,13 +18,13 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased">
       <body className="flex min-h-full flex-col bg-slate-50 text-slate-900">
-        <AuthProvider>
-          <Suspense
-            fallback={<div className="min-h-screen w-full bg-slate-50" />}
-          >
+        <Suspense
+          fallback={<div className="min-h-screen w-full bg-slate-50" />}
+        >
+          <AuthProvider>
             <AppShell>{children}</AppShell>
-          </Suspense>
-        </AuthProvider>
+          </AuthProvider>
+        </Suspense>
       </body>
     </html>
   );

@@ -1,3 +1,4 @@
+import asyncio
 import io
 import uuid
 import zipfile
@@ -9,12 +10,19 @@ from backend.app import auth, scorer, storage
 from backend.app.main import (
     auth_me,
     build_bulk_report,
+    create_assessment,
     create_job,
+    delete_assessment_by_id,
     delete_job,
     download_all_job_resumes,
     download_application_resume,
+    generate_assessment_questions,
     get_application_counts,
+    get_assessment_by_id,
+    get_assessments,
     get_candidate_applications,
+    get_candidate_assessment_detail,
+    get_candidate_assessments,
     get_job_applications,
     get_job_pipeline,
     get_jobs,
@@ -25,9 +33,18 @@ from backend.app.main import (
     proceed_to_pipeline,
     remove_pipeline_candidate,
     signup,
+    start_candidate_assessment,
+    submit_candidate_assessment_endpoint,
+    update_assessment_by_id,
     update_job_pipeline,
 )
 from backend.app.models import (
+    AssessmentAnswerSubmission,
+    AssessmentCreateRequest,
+    AssessmentGenerateRequest,
+    AssessmentQuestion,
+    AssessmentSubmitRequest,
+    AssessmentUpdateRequest,
     JobCreateRequest,
     LoginRequest,
     ParseAndScoreResponse,
@@ -253,10 +270,19 @@ def main() -> None:
 
             custom_rounds = [
                 PipelineRound(id="round-phone", title="Phone Screening", round_type="Phone Call", description="Quick intro call"),
-                PipelineRound(id="round-tech", title="Technical Assessment", round_type="Technical", description="System & coding check"),
+                PipelineRound(
+                    id="round-tech",
+                    title="Technical Assessment",
+                    round_type="Technical",
+                    description="System & coding check",
+                    assessment_id="asmt-demo1234",
+                    assessment_title="SQL Technical Set",
+                ),
                 PipelineRound(id="round-hr", title="HR & Offer", round_type="HR Round", description="Final culture & offer"),
             ]
             updated_pipe = update_job_pipeline(created.id, PipelineUpdateRequest(rounds=custom_rounds), rec_auth.user)
+            assert updated_pipe.rounds[1].assessment_id == "asmt-demo1234"
+            assert updated_pipe.rounds[1].assessment_title == "SQL Technical Set"
             assert [r.id for r in updated_pipe.rounds] == ["round-phone", "round-tech", "round-hr"]
 
             # Verify candidate initially sees "applied" with NO pipeline rounds revealed yet
@@ -318,6 +344,75 @@ def main() -> None:
             assert cand_hist_moved[0].current_round_title == "Technical Assessment"
             assert cand_hist_moved[0].interviewer == "Alex Rivera"
 
+            # Verify candidate assigned assessments when current round has linked assessment
+            linked_asmt = create_assessment(
+                AssessmentCreateRequest(
+                    title="Round 2 SQL Screening",
+                    duration_minutes=20,
+                    passing_marks=5,
+                    description="Answer all SQL questions.",
+                    questions=[
+                        AssessmentQuestion(
+                            prompt="Which keyword sorts query results?",
+                            question_type="single_choice",
+                            options=["SORT BY", "ORDER BY", "GROUP BY", "ALIGN BY"],
+                            correct_options=[1],
+                            marks=5,
+                        )
+                    ],
+                ),
+                rec_auth.user,
+            )
+            try:
+                update_job_pipeline(
+                    created.id,
+                    PipelineUpdateRequest(
+                        rounds=[
+                            PipelineRound(id="round-phone", title="Phone Screening", round_type="Phone Call"),
+                            PipelineRound(
+                                id="round-tech",
+                                title="Technical Assessment",
+                                round_type="Technical",
+                                assessment_id=linked_asmt.id,
+                                assessment_title=linked_asmt.title,
+                            ),
+                            PipelineRound(id="round-hr", title="HR & Offer", round_type="HR Round"),
+                        ]
+                    ),
+                    rec_auth.user,
+                )
+                cand_asmts = get_candidate_assessments(cand_auth.user)
+                assert len(cand_asmts) == 1
+                assert cand_asmts[0].assessment_id == linked_asmt.id
+                assert cand_asmts[0].round_title == "Technical Assessment"
+                asmt_detail = get_candidate_assessment_detail(linked_asmt.id, cand_auth.user)
+                assert asmt_detail.question_count == 1
+                paper = start_candidate_assessment(linked_asmt.id, cand_auth.user)
+                assert len(paper.questions) == 1
+                assert not hasattr(paper.questions[0], "correct_options")
+                sub_res = submit_candidate_assessment_endpoint(
+                    linked_asmt.id,
+                    AssessmentSubmitRequest(
+                        answers=[
+                            AssessmentAnswerSubmission(
+                                question_id=paper.questions[0].id,
+                                selected_options=[1],
+                            )
+                        ],
+                        time_taken_seconds=42,
+                    ),
+                    cand_auth.user,
+                )
+                assert sub_res.score_obtained == 5
+                assert sub_res.passed is True
+                cand_asmts_after = get_candidate_assessments(cand_auth.user)
+                assert cand_asmts_after[0].status == "completed"
+                assert cand_asmts_after[0].score_obtained == 5
+                assert cand_asmts_after[0].passed is True
+            finally:
+                storage.delete_assessment_submissions(linked_asmt.id)
+                delete_assessment_by_id(linked_asmt.id, rec_auth.user)
+
             hired = patch_pipeline_candidate(
                 proceeded.id,
                 PipelineCandidateUpdateRequest(current_round_id="round-hr", status="hired"),
@@ -331,6 +426,74 @@ def main() -> None:
             removed_pipe_cand = remove_pipeline_candidate(proceeded.id, rec_auth.user)
             assert removed_pipe_cand["deleted"] is True
             print("HIRING PIPELINE & CANDIDATE TRACKING:", len(updated_pipe.rounds), "rounds, applied->in_progress->hired OK")
+
+            # Verify Recruiter Assessment Library: create metadata first -> then add questions on dedicated route
+            asmt = create_assessment(
+                AssessmentCreateRequest(
+                    title="SQL Question",
+                    description="Write the test carefully",
+                    duration_minutes=15,
+                    passing_marks=10,
+                ),
+                rec_auth.user,
+            )
+            try:
+                assert asmt.id.startswith("asmt-")
+                assert asmt.passing_marks == 10
+                assert asmt.total_marks == 0
+                assert asmt.questions == []
+
+                fetched_asmt = get_assessment_by_id(asmt.id, rec_auth.user)
+                assert fetched_asmt.title == "SQL Question"
+                all_asmts = get_assessments(rec_auth.user)
+                assert any(a.id == asmt.id for a in all_asmts)
+
+                updated_asmt = update_assessment_by_id(
+                    asmt.id,
+                    AssessmentUpdateRequest(
+                        questions=[
+                            AssessmentQuestion(
+                                prompt="Which SQL clause is used to filter grouped rows?",
+                                question_type="single_choice",
+                                options=["WHERE", "HAVING", "GROUP BY", "ORDER BY"],
+                                correct_options=[1],
+                                marks=5,
+                            ),
+                            AssessmentQuestion(
+                                prompt="Select all valid SQL JOIN types:",
+                                question_type="multiple_choice",
+                                options=["INNER JOIN", "LEFT JOIN", "CROSS JOIN", "MERGE JOINED"],
+                                correct_options=[0, 1, 2],
+                                marks=10,
+                            ),
+                        ]
+                    ),
+                    rec_auth.user,
+                )
+                assert updated_asmt.passing_marks == 10
+                assert updated_asmt.total_marks == 15
+                assert len(updated_asmt.questions) == 2
+
+                ai_res = asyncio.run(
+                    generate_assessment_questions(
+                        asmt.id,
+                        AssessmentGenerateRequest(
+                            prompt="SQL joins and indexing",
+                            num_questions=3,
+                            question_type="mixed",
+                            marks_per_question=1,
+                        ),
+                        rec_auth.user,
+                    )
+                )
+                assert len(ai_res.added_question_ids) == 3
+                assert len(ai_res.assessment.questions) == 5
+                assert ai_res.assessment.total_marks == 18
+                print("ASSESSMENTS LIBRARY:", asmt.id, "total_marks:", ai_res.assessment.total_marks, "2-step + AI gen OK")
+            finally:
+                del_asmt = delete_assessment_by_id(asmt.id, rec_auth.user)
+                assert del_asmt["deleted"] is True
+
             print("ALL SMOKE CHECKS PASSED")
         finally:
             db_url = storage._database_url()

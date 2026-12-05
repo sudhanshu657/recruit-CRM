@@ -13,8 +13,17 @@ from psycopg.types.json import Jsonb
 
 from .models import (
     ApplicationOut,
+    AssessmentCreateRequest,
+    AssessmentOut,
+    AssessmentQuestion,
+    AssessmentSubmitRequest,
+    AssessmentSubmitResultOut,
+    AssessmentUpdateRequest,
     CandidateApplicationTrackingOut,
+    CandidateAssessmentAttemptPaperOut,
+    CandidateAssignedAssessmentOut,
     CandidateProfile,
+    CandidateQuestionOut,
     JobCreateRequest,
     JobPost,
     JobTemplate,
@@ -40,6 +49,8 @@ RESUMES_DIR = DATA_DIR / "resumes"
 USERS_FILE = DATA_DIR / "users.json"
 PIPELINES_FILE = DATA_DIR / "pipelines.json"
 PIPELINE_CANDIDATES_FILE = DATA_DIR / "pipeline_candidates.json"
+ASSESSMENTS_FILE = DATA_DIR / "assessments.json"
+ASSESSMENT_SUBMISSIONS_FILE = DATA_DIR / "assessment_submissions.json"
 
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
@@ -361,6 +372,30 @@ def _ensure_db_initialized() -> None:
                 )
                 cur.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS assessment_submissions (
+                        id TEXT PRIMARY KEY,
+                        assessment_id TEXT NOT NULL,
+                        assessment_title TEXT NOT NULL,
+                        candidate_user_id TEXT NOT NULL,
+                        candidate_name TEXT NOT NULL,
+                        candidate_email TEXT NOT NULL,
+                        job_id TEXT NOT NULL,
+                        round_id TEXT NOT NULL,
+                        pipeline_entry_id TEXT NOT NULL,
+                        answers JSONB NOT NULL,
+                        score_obtained INTEGER NOT NULL DEFAULT 0,
+                        total_marks INTEGER NOT NULL DEFAULT 0,
+                        passing_marks INTEGER NOT NULL DEFAULT 0,
+                        passed BOOLEAN NOT NULL DEFAULT FALSE,
+                        correct_count INTEGER NOT NULL DEFAULT 0,
+                        total_questions INTEGER NOT NULL DEFAULT 0,
+                        time_taken_seconds INTEGER NOT NULL DEFAULT 0,
+                        submitted_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS results (
                         result_id TEXT PRIMARY KEY,
                         job_id TEXT NOT NULL,
@@ -469,8 +504,73 @@ def _ensure_db_initialized() -> None:
                 )
                 cur.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS assessment_submissions (
+                        id TEXT PRIMARY KEY,
+                        assessment_id TEXT NOT NULL,
+                        assessment_title TEXT NOT NULL,
+                        candidate_user_id TEXT NOT NULL,
+                        candidate_name TEXT NOT NULL,
+                        candidate_email TEXT NOT NULL,
+                        job_id TEXT NOT NULL,
+                        round_id TEXT NOT NULL,
+                        pipeline_entry_id TEXT NOT NULL,
+                        answers JSONB NOT NULL,
+                        score_obtained INTEGER NOT NULL DEFAULT 0,
+                        total_marks INTEGER NOT NULL DEFAULT 0,
+                        passing_marks INTEGER NOT NULL DEFAULT 0,
+                        passed BOOLEAN NOT NULL DEFAULT FALSE,
+                        correct_count INTEGER NOT NULL DEFAULT 0,
+                        total_questions INTEGER NOT NULL DEFAULT 0,
+                        time_taken_seconds INTEGER NOT NULL DEFAULT 0,
+                        submitted_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
                     CREATE INDEX IF NOT EXISTS idx_pipeline_candidates_job
                     ON pipeline_candidates (job_id, created_at DESC)
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS assessments (
+                        id TEXT PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        category TEXT NOT NULL DEFAULT 'Technical',
+                        description TEXT NOT NULL DEFAULT '',
+                        duration_minutes INTEGER NOT NULL DEFAULT 30,
+                        passing_marks INTEGER NOT NULL DEFAULT 0,
+                        total_marks INTEGER NOT NULL DEFAULT 0,
+                        questions JSONB NOT NULL,
+                        created_by TEXT NOT NULL DEFAULT '',
+                        created_at TIMESTAMPTZ NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS assessment_submissions (
+                        id TEXT PRIMARY KEY,
+                        assessment_id TEXT NOT NULL,
+                        assessment_title TEXT NOT NULL,
+                        candidate_user_id TEXT NOT NULL,
+                        candidate_name TEXT NOT NULL,
+                        candidate_email TEXT NOT NULL,
+                        job_id TEXT NOT NULL,
+                        round_id TEXT NOT NULL,
+                        pipeline_entry_id TEXT NOT NULL,
+                        answers JSONB NOT NULL,
+                        score_obtained INTEGER NOT NULL DEFAULT 0,
+                        total_marks INTEGER NOT NULL DEFAULT 0,
+                        passing_marks INTEGER NOT NULL DEFAULT 0,
+                        passed BOOLEAN NOT NULL DEFAULT FALSE,
+                        correct_count INTEGER NOT NULL DEFAULT 0,
+                        total_questions INTEGER NOT NULL DEFAULT 0,
+                        time_taken_seconds INTEGER NOT NULL DEFAULT 0,
+                        submitted_at TIMESTAMPTZ NOT NULL
+                    )
                     """
                 )
 
@@ -1119,12 +1219,20 @@ def save_job_pipeline_rounds(job_id: str, rounds: List[PipelineRound]) -> List[P
         if rid in seen_ids:
             rid = f"round-{uuid.uuid4().hex[:6]}"
         seen_ids.add(rid)
+        asmt_id = (r.assessment_id or "").strip()
+        asmt_title = (r.assessment_title or "").strip()
+        if asmt_id and not asmt_title:
+            asmt_obj = get_assessment(asmt_id)
+            if asmt_obj:
+                asmt_title = asmt_obj.title
         cleaned.append(
             PipelineRound(
                 id=rid,
                 title=r.title.strip(),
                 round_type=r.round_type.strip() or "Interview",
                 description=r.description.strip(),
+                assessment_id=asmt_id,
+                assessment_title=asmt_title if asmt_id else "",
             )
         )
 
@@ -1499,3 +1607,658 @@ def list_candidate_application_history(user: UserOut) -> List[CandidateApplicati
         )
 
     return out
+
+
+def _normalize_assessment_questions(
+    raw_questions: List[AssessmentQuestion],
+) -> Tuple[List[AssessmentQuestion], int]:
+    cleaned: List[AssessmentQuestion] = []
+    total_marks = 0
+    for idx, q in enumerate(raw_questions):
+        prompt = q.prompt.strip()
+        if not prompt:
+            raise ValueError(f"Question {idx + 1} prompt cannot be empty.")
+
+        options = [opt.strip() for opt in q.options if opt and opt.strip()]
+        if len(options) < 2:
+            raise ValueError(f"Question {idx + 1} must have at least 2 non-empty options.")
+
+        unique_correct = sorted({int(c) for c in q.correct_options if 0 <= int(c) < len(options)})
+        if not unique_correct:
+            raise ValueError(f"Question {idx + 1} must select at least 1 valid correct option.")
+        if q.question_type == "single_choice" and len(unique_correct) > 1:
+            raise ValueError(
+                f"Question {idx + 1} is Single Choice and can only have 1 correct option."
+            )
+
+        marks = max(1, int(q.marks))
+        total_marks += marks
+        cleaned.append(
+            AssessmentQuestion(
+                id=q.id.strip() or f"q-{uuid.uuid4().hex[:8]}",
+                prompt=prompt,
+                question_type=q.question_type,
+                options=options,
+                correct_options=unique_correct,
+                marks=marks,
+            )
+        )
+    return cleaned, total_marks
+
+
+def _row_to_assessment(row: dict) -> AssessmentOut:
+    created = row["created_at"]
+    updated = row["updated_at"]
+    questions = [AssessmentQuestion(**q) for q in (row.get("questions") or [])]
+    return AssessmentOut(
+        id=row["id"],
+        title=row["title"],
+        category=row.get("category") or "Technical",
+        description=row.get("description") or "",
+        duration_minutes=int(row.get("duration_minutes") or 30),
+        passing_marks=int(row.get("passing_marks") or 0),
+        total_marks=int(row.get("total_marks") or sum(q.marks for q in questions)),
+        questions=questions,
+        created_by=row.get("created_by") or "",
+        created_at=created.isoformat() if isinstance(created, datetime) else str(created),
+        updated_at=updated.isoformat() if isinstance(updated, datetime) else str(updated),
+    )
+
+
+def _read_local_assessments() -> List[AssessmentOut]:
+    if not ASSESSMENTS_FILE.exists():
+        return []
+    raw = json.loads(ASSESSMENTS_FILE.read_text(encoding="utf-8"))
+    return [AssessmentOut(**item) for item in raw]
+
+
+def _write_local_assessments(items: List[AssessmentOut]) -> None:
+    _ensure_data_dir()
+    ASSESSMENTS_FILE.write_text(
+        json.dumps([item.model_dump() for item in items], indent=2),
+        encoding="utf-8",
+    )
+
+
+def list_assessments() -> List[AssessmentOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM assessments ORDER BY updated_at DESC"
+                )
+                return [_row_to_assessment(row) for row in cur.fetchall()]
+    return _read_local_assessments()
+
+
+def get_assessment(assessment_id: str) -> Optional[AssessmentOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM assessments WHERE id = %s",
+                    (assessment_id,),
+                )
+                row = cur.fetchone()
+                return _row_to_assessment(row) if row else None
+    for item in _read_local_assessments():
+        if item.id == assessment_id:
+            return item
+    return None
+
+
+def create_assessment(
+    payload: AssessmentCreateRequest,
+    created_by: str = "",
+) -> AssessmentOut:
+    questions, total_marks = _normalize_assessment_questions(payload.questions)
+    passing_marks = max(0, int(payload.passing_marks))
+    now = _utc_now()
+    record = AssessmentOut(
+        id=f"asmt-{uuid.uuid4().hex[:8]}",
+        title=payload.title.strip(),
+        category=payload.category.strip() or "Technical",
+        description=payload.description.strip(),
+        duration_minutes=int(payload.duration_minutes),
+        passing_marks=passing_marks,
+        total_marks=total_marks,
+        questions=questions,
+        created_by=created_by.strip(),
+        created_at=now,
+        updated_at=now,
+    )
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO assessments (
+                        id, title, category, description, duration_minutes,
+                        passing_marks, total_marks, questions, created_by,
+                        created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        record.id,
+                        record.title,
+                        record.category,
+                        record.description,
+                        record.duration_minutes,
+                        record.passing_marks,
+                        record.total_marks,
+                        Jsonb([q.model_dump() for q in record.questions]),
+                        record.created_by,
+                        record.created_at,
+                        record.updated_at,
+                    ),
+                )
+            conn.commit()
+        return record
+
+    items = _read_local_assessments()
+    items.insert(0, record)
+    _write_local_assessments(items)
+    return record
+
+
+def update_assessment(
+    assessment_id: str,
+    payload: AssessmentUpdateRequest,
+) -> Optional[AssessmentOut]:
+    existing = get_assessment(assessment_id)
+    if not existing:
+        return None
+
+    next_questions = existing.questions
+    next_total_marks = existing.total_marks
+    if payload.questions is not None:
+        next_questions, next_total_marks = _normalize_assessment_questions(
+            payload.questions
+        )
+
+    raw_passing = (
+        int(payload.passing_marks)
+        if payload.passing_marks is not None
+        else existing.passing_marks
+    )
+    next_passing = max(0, raw_passing)
+    now = _utc_now()
+
+    updated = AssessmentOut(
+        id=existing.id,
+        title=payload.title.strip() if payload.title is not None else existing.title,
+        category=payload.category.strip() if payload.category is not None else existing.category,
+        description=payload.description.strip() if payload.description is not None else existing.description,
+        duration_minutes=int(payload.duration_minutes) if payload.duration_minutes is not None else existing.duration_minutes,
+        passing_marks=next_passing,
+        total_marks=next_total_marks,
+        questions=next_questions,
+        created_by=existing.created_by,
+        created_at=existing.created_at,
+        updated_at=now,
+    )
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE assessments
+                    SET title = %s,
+                        category = %s,
+                        description = %s,
+                        duration_minutes = %s,
+                        passing_marks = %s,
+                        total_marks = %s,
+                        questions = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (
+                        updated.title,
+                        updated.category,
+                        updated.description,
+                        updated.duration_minutes,
+                        updated.passing_marks,
+                        updated.total_marks,
+                        Jsonb([q.model_dump() for q in updated.questions]),
+                        updated.updated_at,
+                        assessment_id,
+                    ),
+                )
+            conn.commit()
+        return updated
+
+    items = _read_local_assessments()
+    for i, item in enumerate(items):
+        if item.id == assessment_id:
+            items[i] = updated
+            break
+    _write_local_assessments(items)
+    return updated
+
+
+def delete_assessment(assessment_id: str) -> bool:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM assessments WHERE id = %s",
+                    (assessment_id,),
+                )
+                deleted = cur.rowcount > 0
+            conn.commit()
+            return deleted
+
+    items = _read_local_assessments()
+    remaining = [item for item in items if item.id != assessment_id]
+    if len(remaining) == len(items):
+        return False
+    _write_local_assessments(remaining)
+    return True
+
+
+def list_candidate_assigned_assessments(
+    user: UserOut,
+) -> List[CandidateAssignedAssessmentOut]:
+    clean_user_email = user.email.strip().lower()
+    pipeline_entries: List[PipelineCandidateOut] = []
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, email FROM applications
+                    WHERE applicant_user_id = %s OR LOWER(email) = %s
+                    """,
+                    (user.id, clean_user_email),
+                )
+                app_rows = cur.fetchall()
+                app_ids = [r["id"] for r in app_rows]
+                emails = list(
+                    {
+                        clean_user_email,
+                        *(
+                            str(r["email"]).strip().lower()
+                            for r in app_rows
+                            if r.get("email")
+                        ),
+                    }
+                )
+                if app_ids:
+                    cur.execute(
+                        """
+                        SELECT * FROM pipeline_candidates
+                        WHERE status = 'in_progress'
+                          AND (source_id = ANY(%s) OR LOWER(email) = ANY(%s))
+                        ORDER BY updated_at DESC
+                        """,
+                        (app_ids, emails),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT * FROM pipeline_candidates
+                        WHERE status = 'in_progress'
+                          AND LOWER(email) = ANY(%s)
+                        ORDER BY updated_at DESC
+                        """,
+                        (emails,),
+                    )
+                pipeline_entries = [
+                    _row_to_pipeline_candidate(row) for row in cur.fetchall()
+                ]
+    else:
+        local_apps = [
+            a
+            for a in _read_local_applications()
+            if a.applicant_user_id == user.id
+            or a.email.strip().lower() == clean_user_email
+        ]
+        app_ids = {a.id for a in local_apps}
+        emails = {
+            clean_user_email,
+            *(a.email.strip().lower() for a in local_apps if a.email.strip()),
+        }
+        for entry in _read_local_pipeline_candidates():
+            if entry.status != "in_progress":
+                continue
+            if (entry.source_id and entry.source_id in app_ids) or (
+                entry.email.strip().lower() in emails
+            ):
+                pipeline_entries.append(entry)
+
+    if not pipeline_entries:
+        return []
+
+    jobs_by_id = {j.id: j for j in list_jobs()}
+    rounds_cache: Dict[str, List[PipelineRound]] = {}
+    asmt_cache: Dict[str, Optional[AssessmentOut]] = {}
+    seen_keys = set()
+    assigned: List[CandidateAssignedAssessmentOut] = []
+
+    for entry in pipeline_entries:
+        if entry.job_id not in rounds_cache:
+            rounds_cache[entry.job_id] = get_job_pipeline_rounds(entry.job_id)
+        rounds = rounds_cache[entry.job_id]
+        current_round = next(
+            (r for r in rounds if r.id == entry.current_round_id), None
+        )
+        if not current_round or not current_round.assessment_id:
+            continue
+
+        asmt_id = current_round.assessment_id
+        dedupe_key = (entry.id, asmt_id)
+        if dedupe_key in seen_keys:
+            continue
+        seen_keys.add(dedupe_key)
+
+        if asmt_id not in asmt_cache:
+            asmt_cache[asmt_id] = get_assessment(asmt_id)
+        asmt = asmt_cache[asmt_id]
+        if not asmt:
+            continue
+
+        existing_sub = _get_submission_for_attempt(entry.id, asmt.id)
+        job_meta = jobs_by_id.get(entry.job_id)
+        assigned.append(
+            CandidateAssignedAssessmentOut(
+                assessment_id=asmt.id,
+                assessment_title=asmt.title,
+                description=asmt.description,
+                duration_minutes=asmt.duration_minutes,
+                passing_marks=asmt.passing_marks,
+                total_marks=asmt.total_marks,
+                question_count=len(asmt.questions),
+                job_id=entry.job_id,
+                job_title=job_meta.title if job_meta else entry.job_id,
+                department=job_meta.department if job_meta else "",
+                round_id=current_round.id,
+                round_title=current_round.title,
+                round_type=current_round.round_type,
+                pipeline_entry_id=entry.id,
+                scheduled_at=entry.scheduled_at,
+                status="completed" if existing_sub else "pending",
+                score_obtained=existing_sub.score_obtained if existing_sub else None,
+                passed=existing_sub.passed if existing_sub else None,
+            )
+        )
+
+    return assigned
+
+
+def _read_local_submissions() -> List[dict]:
+    if not ASSESSMENT_SUBMISSIONS_FILE.exists():
+        return []
+    return json.loads(ASSESSMENT_SUBMISSIONS_FILE.read_text(encoding="utf-8"))
+
+
+def _write_local_submissions(items: List[dict]) -> None:
+    _ensure_data_dir()
+    ASSESSMENT_SUBMISSIONS_FILE.write_text(
+        json.dumps(items, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _get_submission_for_attempt(
+    pipeline_entry_id: str,
+    assessment_id: str,
+) -> Optional[AssessmentSubmitResultOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, assessment_id, assessment_title, score_obtained,
+                           total_marks, passing_marks, passed, correct_count,
+                           total_questions, time_taken_seconds, submitted_at
+                    FROM assessment_submissions
+                    WHERE pipeline_entry_id = %s AND assessment_id = %s
+                    ORDER BY submitted_at DESC
+                    LIMIT 1
+                    """,
+                    (pipeline_entry_id, assessment_id),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                sub_at = row["submitted_at"]
+                return AssessmentSubmitResultOut(
+                    submission_id=row["id"],
+                    assessment_id=row["assessment_id"],
+                    assessment_title=row["assessment_title"],
+                    score_obtained=int(row["score_obtained"]),
+                    total_marks=int(row["total_marks"]),
+                    passing_marks=int(row["passing_marks"]),
+                    passed=bool(row["passed"]),
+                    correct_count=int(row["correct_count"]),
+                    total_questions=int(row["total_questions"]),
+                    time_taken_seconds=int(row["time_taken_seconds"]),
+                    submitted_at=sub_at.isoformat() if isinstance(sub_at, datetime) else str(sub_at),
+                )
+
+    for item in _read_local_submissions():
+        if (
+            item.get("pipeline_entry_id") == pipeline_entry_id
+            and item.get("assessment_id") == assessment_id
+        ):
+            return AssessmentSubmitResultOut(
+                submission_id=item["id"],
+                assessment_id=item["assessment_id"],
+                assessment_title=item["assessment_title"],
+                score_obtained=int(item["score_obtained"]),
+                total_marks=int(item["total_marks"]),
+                passing_marks=int(item["passing_marks"]),
+                passed=bool(item["passed"]),
+                correct_count=int(item["correct_count"]),
+                total_questions=int(item["total_questions"]),
+                time_taken_seconds=int(item.get("time_taken_seconds") or 0),
+                submitted_at=str(item["submitted_at"]),
+            )
+    return None
+
+
+def get_candidate_assessment_paper(
+    assessment_id: str,
+    user: UserOut,
+) -> Tuple[Optional[CandidateAssessmentAttemptPaperOut], Optional[str]]:
+    assigned = list_candidate_assigned_assessments(user)
+    match = next((a for a in assigned if a.assessment_id == assessment_id), None)
+    if not match:
+        return None, "not_found"
+    if match.status == "completed":
+        return None, "already_completed"
+
+    asmt = get_assessment(assessment_id)
+    if not asmt or not asmt.questions:
+        return None, "no_questions"
+
+    safe_questions = [
+        CandidateQuestionOut(
+            id=q.id,
+            prompt=q.prompt,
+            question_type=q.question_type,
+            options=list(q.options),
+            marks=q.marks,
+        )
+        for q in asmt.questions
+    ]
+    return (
+        CandidateAssessmentAttemptPaperOut(
+            assessment_id=asmt.id,
+            assessment_title=asmt.title,
+            description=asmt.description,
+            duration_minutes=asmt.duration_minutes,
+            passing_marks=asmt.passing_marks,
+            total_marks=asmt.total_marks,
+            job_id=match.job_id,
+            job_title=match.job_title,
+            round_id=match.round_id,
+            round_title=match.round_title,
+            pipeline_entry_id=match.pipeline_entry_id,
+            questions=safe_questions,
+        ),
+        None,
+    )
+
+
+def submit_candidate_assessment(
+    assessment_id: str,
+    user: UserOut,
+    payload: AssessmentSubmitRequest,
+) -> Tuple[Optional[AssessmentSubmitResultOut], Optional[str]]:
+    assigned = list_candidate_assigned_assessments(user)
+    match = next((a for a in assigned if a.assessment_id == assessment_id), None)
+    if not match:
+        return None, "not_found"
+    if match.status == "completed":
+        existing_sub = _get_submission_for_attempt(match.pipeline_entry_id, assessment_id)
+        return existing_sub, "already_completed"
+
+    asmt = get_assessment(assessment_id)
+    if not asmt:
+        return None, "not_found"
+
+    answer_map = {
+        a.question_id: sorted({int(idx) for idx in a.selected_options})
+        for a in payload.answers
+    }
+    score_obtained = 0
+    correct_count = 0
+    for q in asmt.questions:
+        selected = answer_map.get(q.id, [])
+        if selected == sorted(q.correct_options):
+            score_obtained += q.marks
+            correct_count += 1
+
+    passed = score_obtained >= asmt.passing_marks
+    now = _utc_now()
+    sub_id = f"sub-{uuid.uuid4().hex[:8]}"
+    answers_dump = [a.model_dump() for a in payload.answers]
+
+    result = AssessmentSubmitResultOut(
+        submission_id=sub_id,
+        assessment_id=asmt.id,
+        assessment_title=asmt.title,
+        score_obtained=score_obtained,
+        total_marks=asmt.total_marks,
+        passing_marks=asmt.passing_marks,
+        passed=passed,
+        correct_count=correct_count,
+        total_questions=len(asmt.questions),
+        time_taken_seconds=int(payload.time_taken_seconds),
+        submitted_at=now,
+    )
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO assessment_submissions (
+                        id, assessment_id, assessment_title,
+                        candidate_user_id, candidate_name, candidate_email,
+                        job_id, round_id, pipeline_entry_id, answers,
+                        score_obtained, total_marks, passing_marks, passed,
+                        correct_count, total_questions, time_taken_seconds,
+                        submitted_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        sub_id,
+                        asmt.id,
+                        asmt.title,
+                        user.id,
+                        user.full_name,
+                        user.email,
+                        match.job_id,
+                        match.round_id,
+                        match.pipeline_entry_id,
+                        Jsonb(answers_dump),
+                        score_obtained,
+                        asmt.total_marks,
+                        asmt.passing_marks,
+                        passed,
+                        correct_count,
+                        len(asmt.questions),
+                        int(payload.time_taken_seconds),
+                        now,
+                    ),
+                )
+            conn.commit()
+    else:
+        items = _read_local_submissions()
+        items.insert(
+            0,
+            {
+                "id": sub_id,
+                "assessment_id": asmt.id,
+                "assessment_title": asmt.title,
+                "candidate_user_id": user.id,
+                "candidate_name": user.full_name,
+                "candidate_email": user.email,
+                "job_id": match.job_id,
+                "round_id": match.round_id,
+                "pipeline_entry_id": match.pipeline_entry_id,
+                "answers": answers_dump,
+                "score_obtained": score_obtained,
+                "total_marks": asmt.total_marks,
+                "passing_marks": asmt.passing_marks,
+                "passed": passed,
+                "correct_count": correct_count,
+                "total_questions": len(asmt.questions),
+                "time_taken_seconds": int(payload.time_taken_seconds),
+                "submitted_at": now,
+            },
+        )
+        _write_local_submissions(items)
+
+    # Append score summary to pipeline candidate notes so recruiter sees it on the board
+    status_label = "Passed" if passed else "Completed"
+    note_line = f'Assessment "{asmt.title}": {score_obtained}/{asmt.total_marks} ({status_label})'
+    update_pipeline_candidate(
+        match.pipeline_entry_id,
+        PipelineCandidateUpdateRequest(notes=note_line),
+    )
+
+    return result, None
+
+
+def delete_assessment_submissions(assessment_id: str) -> None:
+    """Remove all submissions for an assessment (used during cleanup/tests)."""
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM assessment_submissions WHERE assessment_id = %s",
+                    (assessment_id,),
+                )
+            conn.commit()
+        return
+
+    items = [
+        item for item in _read_local_submissions()
+        if item.get("assessment_id") != assessment_id
+    ]
+    _write_local_submissions(items)

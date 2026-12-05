@@ -1,9 +1,17 @@
 import type {
   ApplicationOut,
   ApplicationSubmitResponse,
+  AssessmentGeneratePayload,
+  AssessmentGenerateResponse,
+  AssessmentOut,
+  AssessmentPayload,
+  AssessmentSubmitPayload,
+  AssessmentSubmitResult,
   AuthResponse,
   BulkReportResponse,
   CandidateApplicationTracking,
+  CandidateAssessmentAttemptPaper,
+  CandidateAssignedAssessment,
   HealthResponse,
   JobPayload,
   JobPipelineResponse,
@@ -380,6 +388,137 @@ export async function fetchCandidateApplications(): Promise<
     cache: "no-store",
     headers: authHeaders(),
   });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchAssessments(): Promise<AssessmentOut[]> {
+  const res = await fetch(`${API_BASE}/api/assessments`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchAssessment(id: string): Promise<AssessmentOut> {
+  const res = await fetch(
+    `${API_BASE}/api/assessments/${encodeURIComponent(id)}`,
+    {
+      cache: "no-store",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function createAssessment(
+  payload: AssessmentPayload
+): Promise<AssessmentOut> {
+  const res = await fetch(`${API_BASE}/api/assessments`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function updateAssessment(
+  id: string,
+  payload: Partial<AssessmentPayload>
+): Promise<AssessmentOut> {
+  const res = await fetch(
+    `${API_BASE}/api/assessments/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteAssessment(id: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/assessments/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function generateAssessmentQuestions(
+  id: string,
+  payload: AssessmentGeneratePayload
+): Promise<AssessmentGenerateResponse> {
+  const res = await fetch(
+    `${API_BASE}/api/assessments/${encodeURIComponent(id)}/generate-questions`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchCandidateAssessments(): Promise<
+  CandidateAssignedAssessment[]
+> {
+  const res = await fetch(`${API_BASE}/api/candidate/assessments`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchCandidateAssessmentDetail(
+  assessmentId: string
+): Promise<CandidateAssignedAssessment> {
+  const res = await fetch(
+    `${API_BASE}/api/candidate/assessments/${encodeURIComponent(assessmentId)}`,
+    {
+      cache: "no-store",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function startCandidateAssessment(
+  assessmentId: string
+): Promise<CandidateAssessmentAttemptPaper> {
+  const res = await fetch(
+    `${API_BASE}/api/candidate/assessments/${encodeURIComponent(assessmentId)}/start`,
+    {
+      cache: "no-store",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function submitCandidateAssessment(
+  assessmentId: string,
+  payload: AssessmentSubmitPayload
+): Promise<AssessmentSubmitResult> {
+  const res = await fetch(
+    `${API_BASE}/api/candidate/assessments/${encodeURIComponent(assessmentId)}/submit`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }

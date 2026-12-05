@@ -11,16 +11,25 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
-from . import auth, resume_parser, scorer, storage
+from . import auth, question_generator, resume_parser, scorer, storage
 from .models import (
     ApplicationOut,
     ApplicationSubmitResponse,
+    AssessmentCreateRequest,
+    AssessmentGenerateRequest,
+    AssessmentGenerateResponse,
+    AssessmentOut,
+    AssessmentSubmitRequest,
+    AssessmentSubmitResultOut,
+    AssessmentUpdateRequest,
     AuthResponse,
     BulkFailedFile,
     BulkRankedMatch,
     BulkReportResponse,
     BulkReportSummary,
     CandidateApplicationTrackingOut,
+    CandidateAssessmentAttemptPaperOut,
+    CandidateAssignedAssessmentOut,
     JobCreateRequest,
     JobPipelineResponse,
     JobPost,
@@ -586,3 +595,169 @@ def get_candidate_applications(
     current_user: UserOut = Depends(auth.require_candidate),
 ):
     return storage.list_candidate_application_history(current_user)
+
+
+@app.get("/api/candidate/assessments", response_model=List[CandidateAssignedAssessmentOut])
+def get_candidate_assessments(
+    current_user: UserOut = Depends(auth.require_candidate),
+):
+    return storage.list_candidate_assigned_assessments(current_user)
+
+
+@app.get(
+    "/api/candidate/assessments/{assessment_id}",
+    response_model=CandidateAssignedAssessmentOut,
+)
+def get_candidate_assessment_detail(
+    assessment_id: str,
+    current_user: UserOut = Depends(auth.require_candidate),
+):
+    assigned = storage.list_candidate_assigned_assessments(current_user)
+    for item in assigned:
+        if item.assessment_id == assessment_id:
+            return item
+    raise HTTPException(
+        status_code=404,
+        detail="Assigned assessment not found for your account.",
+    )
+
+
+@app.get(
+    "/api/candidate/assessments/{assessment_id}/start",
+    response_model=CandidateAssessmentAttemptPaperOut,
+)
+def start_candidate_assessment(
+    assessment_id: str,
+    current_user: UserOut = Depends(auth.require_candidate),
+):
+    paper, err = storage.get_candidate_assessment_paper(assessment_id, current_user)
+    if err == "not_found":
+        raise HTTPException(
+            status_code=404,
+            detail="Assigned assessment not found for your account.",
+        )
+    if err == "already_completed":
+        raise HTTPException(
+            status_code=409,
+            detail="You have already completed this assessment.",
+        )
+    if err == "no_questions":
+        raise HTTPException(
+            status_code=400,
+            detail="This assessment has no questions configured yet.",
+        )
+    if not paper:
+        raise HTTPException(status_code=404, detail="Assessment paper unavailable.")
+    return paper
+
+
+@app.post(
+    "/api/candidate/assessments/{assessment_id}/submit",
+    response_model=AssessmentSubmitResultOut,
+)
+def submit_candidate_assessment_endpoint(
+    assessment_id: str,
+    payload: AssessmentSubmitRequest,
+    current_user: UserOut = Depends(auth.require_candidate),
+):
+    result, err = storage.submit_candidate_assessment(assessment_id, current_user, payload)
+    if err == "not_found":
+        raise HTTPException(
+            status_code=404,
+            detail="Assigned assessment not found for your account.",
+        )
+    if err == "already_completed":
+        raise HTTPException(
+            status_code=409,
+            detail="You have already submitted this assessment.",
+        )
+    if not result:
+        raise HTTPException(status_code=500, detail="Unable to record assessment submission.")
+    return result
+
+
+@app.get("/api/assessments", response_model=List[AssessmentOut])
+def get_assessments(_: UserOut = Depends(auth.require_recruiter)):
+    return storage.list_assessments()
+
+
+@app.get("/api/assessments/{assessment_id}", response_model=AssessmentOut)
+def get_assessment_by_id(
+    assessment_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    item = storage.get_assessment(assessment_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    return item
+
+
+@app.post("/api/assessments", response_model=AssessmentOut, status_code=201)
+def create_assessment(
+    payload: AssessmentCreateRequest,
+    current_user: UserOut = Depends(auth.require_recruiter),
+):
+    try:
+        return storage.create_assessment(payload, created_by=current_user.email)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/assessments/{assessment_id}", response_model=AssessmentOut)
+def update_assessment_by_id(
+    assessment_id: str,
+    payload: AssessmentUpdateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    try:
+        updated = storage.update_assessment(assessment_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    return updated
+
+
+@app.delete("/api/assessments/{assessment_id}")
+def delete_assessment_by_id(
+    assessment_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    if not storage.delete_assessment(assessment_id):
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    return {"deleted": True, "id": assessment_id}
+
+
+@app.post(
+    "/api/assessments/{assessment_id}/generate-questions",
+    response_model=AssessmentGenerateResponse,
+)
+async def generate_assessment_questions(
+    assessment_id: str,
+    payload: AssessmentGenerateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    existing = storage.get_assessment(assessment_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+
+    generated, generator_used = await question_generator.generate_questions(
+        prompt=payload.prompt,
+        num_questions=payload.num_questions,
+        question_type=payload.question_type,
+        marks_per_question=payload.marks_per_question,
+        existing_prompts=[q.prompt for q in existing.questions],
+    )
+    combined = [*existing.questions, *generated]
+    updated = storage.update_assessment(
+        assessment_id,
+        AssessmentUpdateRequest(questions=combined),
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+
+    return AssessmentGenerateResponse(
+        assessment=updated,
+        added_question_ids=[q.id for q in generated],
+        generator_used=generator_used,
+    )

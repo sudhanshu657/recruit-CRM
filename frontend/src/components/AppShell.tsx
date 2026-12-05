@@ -6,8 +6,9 @@ import { Navbar } from "./Navbar";
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isAuthPage = pathname === "/login" || pathname === "/signup";
+  const isFullScreenAttempt = Boolean(pathname?.endsWith("/attempt"));
 
-  if (isAuthPage) {
+  if (isAuthPage || isFullScreenAttempt) {
     return <div className="min-h-screen w-full bg-white">{children}</div>;
   }
 
