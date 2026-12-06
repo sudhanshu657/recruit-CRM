@@ -16,6 +16,7 @@ from .templates import (
     build_application_received_email,
     build_candidate_rejected_email,
     build_candidate_shortlisted_email,
+    build_interview_scheduled_email,
     build_job_posted_email,
     build_pipeline_round_advanced_email,
     build_test_email,
@@ -281,5 +282,29 @@ def send_candidate_rejected_email(
         return {"sent": False, "reason": "Email notifications are disabled in Settings."}
     subject, text_body, html_body = build_candidate_rejected_email(
         candidate_name, job
+    )
+    return _send_smtp_message(candidate_email, subject, text_body, html_body)
+
+
+def send_interview_scheduled_email(
+    *,
+    email_enabled: bool,
+    candidate_email: str,
+    candidate_name: str,
+    job: JobPost,
+    round_info: Optional[PipelineRound],
+    scheduled_at: str = "",
+    interviewer: str = "",
+    meeting_link: str = "",
+) -> Dict[str, object]:
+    if not email_enabled:
+        return {"sent": False, "reason": "Email notifications are disabled in Settings."}
+    subject, text_body, html_body = build_interview_scheduled_email(
+        candidate_name,
+        job,
+        round_info,
+        scheduled_at=scheduled_at,
+        interviewer=interviewer,
+        meeting_link=meeting_link,
     )
     return _send_smtp_message(candidate_email, subject, text_body, html_body)

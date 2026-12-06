@@ -237,6 +237,7 @@ export interface PipelineCandidateUpdatePayload {
   interviewer?: string;
   meeting_link?: string;
   notes?: string;
+  notify_candidate?: boolean;
 }
 
 export type CandidateStageStatus = "applied" | "in_progress" | "hired" | "rejected";

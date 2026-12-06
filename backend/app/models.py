@@ -247,6 +247,7 @@ class PipelineCandidateUpdateRequest(BaseModel):
     interviewer: Optional[str] = None
     meeting_link: Optional[str] = None
     notes: Optional[str] = None
+    notify_candidate: bool = False
 
 
 class JobPipelineResponse(BaseModel):

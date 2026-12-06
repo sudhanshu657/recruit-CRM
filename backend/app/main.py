@@ -661,6 +661,22 @@ def patch_pipeline_candidate(
                     scheduled_at=updated.scheduled_at,
                     meeting_link=updated.meeting_link,
                 )
+            elif payload.notify_candidate:
+                rounds = storage.get_job_pipeline_rounds(updated.job_id)
+                round_info = next(
+                    (r for r in rounds if r.id == updated.current_round_id),
+                    None,
+                )
+                _run_email_in_background(
+                    mail.send_interview_scheduled_email,
+                    candidate_email=updated.email,
+                    candidate_name=updated.candidate_name,
+                    job=job,
+                    round_info=round_info,
+                    scheduled_at=updated.scheduled_at,
+                    interviewer=updated.interviewer,
+                    meeting_link=updated.meeting_link,
+                )
     return updated
 
 

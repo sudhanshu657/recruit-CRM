@@ -246,7 +246,7 @@ function SettingsContent() {
                 </p>
               </div>
 
-              <div className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4 sm:col-span-2">
+              <div className="rounded-2xl border border-amber-100 bg-amber-50/40 p-4">
                 <span className="inline-flex rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-800">
                   Pipeline · Not Selected
                 </span>
@@ -257,6 +257,19 @@ function SettingsContent() {
                   Sent when a candidate is moved to Rejected—thanking them,
                   encouraging them not to take it personally, and welcoming
                   future applications.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-teal-100 bg-teal-50/40 p-4">
+                <span className="inline-flex rounded-md bg-teal-100 px-2 py-0.5 text-[10px] font-bold uppercase text-teal-800">
+                  Pipeline · Interview Invite
+                </span>
+                <h3 className="mt-2 text-sm font-bold text-slate-900">
+                  Interview Scheduled &amp; Meeting Link
+                </h3>
+                <p className="mt-1 text-xs text-slate-600">
+                  Sent when you click Schedule &amp; Send on any pipeline card—sharing
+                  the date, time, interviewer, and meeting link.
                 </p>
               </div>
             </div>

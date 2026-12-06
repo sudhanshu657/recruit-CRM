@@ -7,12 +7,17 @@ import { RoleGuard } from "@/components/RoleGuard";
 import {
   downloadAuthenticatedFile,
   fetchJobApplications,
+  fetchJobPipeline,
   fetchJobs,
   getApplicantResumeUrl,
   getDownloadAllResumesUrl,
   proceedCandidateToPipeline,
 } from "@/lib/api";
-import type { ApplicationOut, JobPost } from "@/types/resume";
+import type {
+  ApplicationOut,
+  JobPost,
+  PipelineCandidateOut,
+} from "@/types/resume";
 
 function escapeCsv(val: unknown): string {
   const s = String(val ?? "");
@@ -39,6 +44,9 @@ function JobResponsesContent() {
 
   const [job, setJob] = useState<JobPost | null>(null);
   const [applications, setApplications] = useState<ApplicationOut[]>([]);
+  const [pipelineCandidates, setPipelineCandidates] = useState<
+    PipelineCandidateOut[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,7 +55,17 @@ function JobResponsesContent() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [proceedingId, setProceedingId] = useState<string | null>(null);
 
+  const isInPipeline = (app: ApplicationOut): boolean => {
+    const appEmail = app.email.trim().toLowerCase();
+    return pipelineCandidates.some(
+      (c) =>
+        c.source_id === app.id ||
+        (Boolean(appEmail) && c.email.trim().toLowerCase() === appEmail)
+    );
+  };
+
   const handleProceed = async (app: ApplicationOut) => {
+    if (isInPipeline(app)) return;
     setProceedingId(app.id);
     setError(null);
     try {
@@ -82,12 +100,17 @@ function JobResponsesContent() {
   useEffect(() => {
     if (!jobId) return;
     let active = true;
-    Promise.all([fetchJobs(), fetchJobApplications(jobId)])
-      .then(([allJobs, apps]) => {
+    Promise.all([
+      fetchJobs(),
+      fetchJobApplications(jobId),
+      fetchJobPipeline(jobId).catch(() => null),
+    ])
+      .then(([allJobs, apps, pipeData]) => {
         if (!active) return;
         const foundJob = allJobs.find((j) => j.id === jobId) || null;
         setJob(foundJob);
         setApplications(apps);
+        setPipelineCandidates(pipeData?.candidates ?? []);
         setError(null);
       })
       .catch((err) => {
@@ -407,14 +430,34 @@ function JobResponsesContent() {
                     </td>
                     <td className="py-3.5 text-right">
                       <div className="inline-flex flex-wrap justify-end gap-2">
-                        <button
-                          type="button"
-                          disabled={proceedingId === app.id}
-                          onClick={() => handleProceed(app)}
-                          className="rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white transition hover:bg-emerald-700 disabled:opacity-60"
-                        >
-                          {proceedingId === app.id ? "Moving..." : "Proceed →"}
-                        </button>
+                        {(() => {
+                          const alreadyInPipeline = isInPipeline(app);
+                          return (
+                            <button
+                              type="button"
+                              disabled={
+                                alreadyInPipeline || proceedingId === app.id
+                              }
+                              onClick={() => handleProceed(app)}
+                              title={
+                                alreadyInPipeline
+                                  ? "Already in hiring pipeline"
+                                  : "Move candidate to hiring pipeline"
+                              }
+                              className={
+                                alreadyInPipeline
+                                  ? "cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 font-bold text-slate-500"
+                                  : "rounded-lg bg-emerald-600 px-2.5 py-1.5 font-bold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                              }
+                            >
+                              {alreadyInPipeline
+                                ? "In Pipeline ✓"
+                                : proceedingId === app.id
+                                  ? "Moving..."
+                                  : "Proceed →"}
+                            </button>
+                          );
+                        })()}
                         <button
                           type="button"
                           disabled={downloadingId === app.id}

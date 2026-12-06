@@ -66,7 +66,8 @@ function JobPipelineContent() {
   // Schedule & Notes modal state
   const [schedulingCandidate, setSchedulingCandidate] =
     useState<PipelineCandidateOut | null>(null);
-  const [schedDateTime, setSchedDateTime] = useState("");
+  const [schedDate, setSchedDate] = useState("");
+  const [schedTime, setSchedTime] = useState("");
   const [schedInterviewer, setSchedInterviewer] = useState("");
   const [schedLink, setSchedLink] = useState("");
   const [schedNotes, setSchedNotes] = useState("");
@@ -188,10 +189,21 @@ function JobPipelineContent() {
     setError(null);
     setBannerMsg(null);
     const snapshot = candidates;
+    const clearFields = {
+      scheduled_at: "",
+      interviewer: "",
+      meeting_link: "",
+      notes: "",
+    };
     setCandidates((prev) =>
       prev.map((c) =>
         c.id === entry.id
-          ? { ...c, current_round_id: nextRoundId, status: nextStatus }
+          ? {
+              ...c,
+              current_round_id: nextRoundId,
+              status: nextStatus,
+              ...clearFields,
+            }
           : c
       )
     );
@@ -199,6 +211,7 @@ function JobPipelineContent() {
       const updated = await updatePipelineCandidate(entry.id, {
         current_round_id: nextRoundId,
         status: nextStatus,
+        ...clearFields,
       });
       setCandidates((prev) =>
         prev.map((c) => (c.id === entry.id ? updated : c))
@@ -281,9 +294,44 @@ function JobPipelineContent() {
     }
   };
 
+  const handleClearSchedule = async (entry: PipelineCandidateOut) => {
+    setError(null);
+    setBannerMsg(null);
+    const snapshot = candidates;
+    const clearFields = {
+      scheduled_at: "",
+      interviewer: "",
+      meeting_link: "",
+      notes: "",
+    };
+    setCandidates((prev) =>
+      prev.map((c) => (c.id === entry.id ? { ...c, ...clearFields } : c))
+    );
+    try {
+      const updated = await updatePipelineCandidate(entry.id, clearFields);
+      setCandidates((prev) =>
+        prev.map((c) => (c.id === updated.id ? updated : c))
+      );
+      setBannerMsg(`Cleared schedule & notes for ${entry.candidate_name}.`);
+    } catch (err) {
+      setCandidates(snapshot);
+      setError(
+        err instanceof Error ? err.message : "Failed to clear schedule & notes."
+      );
+    }
+  };
+
   const openScheduleModal = (entry: PipelineCandidateOut) => {
     setSchedulingCandidate(entry);
-    setSchedDateTime(entry.scheduled_at || "");
+    const raw = (entry.scheduled_at || "").trim();
+    if (raw.includes(" at ")) {
+      const [datePart, ...timeParts] = raw.split(" at ");
+      setSchedDate(datePart.trim());
+      setSchedTime(timeParts.join(" at ").trim());
+    } else {
+      setSchedDate(raw);
+      setSchedTime("");
+    }
     setSchedInterviewer(entry.interviewer || "");
     setSchedLink(entry.meeting_link || "");
     setSchedNotes(entry.notes || "");
@@ -294,18 +342,27 @@ function JobPipelineContent() {
     if (!schedulingCandidate) return;
     setSavingSchedule(true);
     setError(null);
+    const combinedDateTime =
+      schedDate.trim() && schedTime.trim()
+        ? `${schedDate.trim()} at ${schedTime.trim()}`
+        : schedDate.trim() || schedTime.trim();
     try {
       const updated = await updatePipelineCandidate(schedulingCandidate.id, {
-        scheduled_at: schedDateTime.trim(),
+        scheduled_at: combinedDateTime,
         interviewer: schedInterviewer.trim(),
         meeting_link: schedLink.trim(),
         notes: schedNotes.trim(),
+        notify_candidate: true,
       });
       setCandidates((prev) =>
         prev.map((c) => (c.id === updated.id ? updated : c))
       );
       setSchedulingCandidate(null);
-      setBannerMsg(`Updated schedule & notes for ${updated.candidate_name}.`);
+      setBannerMsg(
+        updated.email
+          ? `Scheduled & sent interview invite to ${updated.candidate_name}.`
+          : `Updated schedule & notes for ${updated.candidate_name}.`
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to save schedule."
@@ -811,7 +868,16 @@ function JobPipelineContent() {
                             entry.interviewer ||
                             entry.meeting_link ||
                             entry.notes) && (
-                            <div className="space-y-1 rounded-lg bg-slate-50 p-2.5 text-[11px] text-slate-600">
+                            <div className="relative space-y-1 rounded-lg bg-slate-50 p-2.5 pr-7 text-[11px] text-slate-600">
+                              <button
+                                type="button"
+                                onClick={() => void handleClearSchedule(entry)}
+                                title="Clear schedule & notes"
+                                aria-label="Clear schedule and notes"
+                                className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-md text-xs font-bold text-slate-400 transition hover:bg-slate-200 hover:text-rose-600"
+                              >
+                                ×
+                              </button>
                               {entry.scheduled_at && (
                                 <p className="font-semibold text-slate-800">
                                   Scheduled: {entry.scheduled_at}
@@ -1104,17 +1170,31 @@ function JobPipelineContent() {
             </div>
 
             <form onSubmit={handleSaveSchedule} className="mt-4 space-y-3.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
-                  Date & Time
-                </label>
-                <input
-                  type="text"
-                  value={schedDateTime}
-                  onChange={(e) => setSchedDateTime(e.target.value)}
-                  placeholder="e.g., Dec 6, 2026 at 11:00 AM IST"
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
-                />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    Date
+                  </label>
+                  <input
+                    type="text"
+                    value={schedDate}
+                    onChange={(e) => setSchedDate(e.target.value)}
+                    placeholder="e.g., Dec 10, 2026"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                    Time
+                  </label>
+                  <input
+                    type="text"
+                    value={schedTime}
+                    onChange={(e) => setSchedTime(e.target.value)}
+                    placeholder="e.g., 11:00 AM IST"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500"
+                  />
+                </div>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">
@@ -1166,7 +1246,7 @@ function JobPipelineContent() {
                   disabled={savingSchedule}
                   className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
                 >
-                  {savingSchedule ? "Saving..." : "Save Schedule"}
+                  {savingSchedule ? "Scheduling & Sending..." : "Schedule & Send"}
                 </button>
               </div>
             </form>

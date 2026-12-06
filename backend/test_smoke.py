@@ -502,6 +502,7 @@ def main() -> None:
                 build_application_received_email,
                 build_candidate_rejected_email,
                 build_candidate_shortlisted_email,
+                build_interview_scheduled_email,
                 build_job_posted_email,
                 build_pipeline_round_advanced_email,
             )
@@ -537,7 +538,16 @@ def main() -> None:
                     cand_auth.user.full_name, created
                 )
                 assert created.title in subj5 and "personally" in txt5.lower() and "Thank You" in html5
-                print("EMAIL SETTINGS & 5 TEMPLATES OK")
+                subj6, txt6, html6 = build_interview_scheduled_email(
+                    cand_auth.user.full_name,
+                    created,
+                    sample_round,
+                    scheduled_at="Dec 10, 2026 at 11:00 AM IST",
+                    interviewer="Rahul Verma",
+                    meeting_link="https://meet.google.com/abc-defg-hij",
+                )
+                assert "Interview Scheduled" in subj6 and "Rahul Verma" in txt6 and "meet.google.com/abc-defg-hij" in html6
+                print("EMAIL SETTINGS & 6 TEMPLATES OK")
             finally:
                 update_email_settings(
                     EmailSettingsUpdateRequest(email_enabled=orig_email_settings.email_enabled),

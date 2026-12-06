@@ -347,3 +347,87 @@ def build_candidate_rejected_email(
         body_html,
     )
     return subject, text_body, html_body
+
+
+def build_interview_scheduled_email(
+    candidate_name: str,
+    job: JobPost,
+    round_info: Optional[PipelineRound],
+    *,
+    scheduled_at: str = "",
+    interviewer: str = "",
+    meeting_link: str = "",
+) -> Tuple[str, str, str]:
+    """Template 6: Sent when a recruiter clicks 'Schedule & Send' for a round."""
+    round_title = round_info.title if round_info else "Interview Round"
+    round_type = round_info.round_type if round_info else "Interview"
+
+    subject = f"Interview Scheduled: {round_title} — {job.title} ({job.department})"
+
+    text_lines = [
+        f"Hi {candidate_name},",
+        "",
+        f"Your {round_title} ({round_type}) for the {job.title} ({job.department}) role has been scheduled.",
+        "",
+        "Interview Details:",
+        f"- Role: {job.title} ({job.department})",
+        f"- Round: {round_title} ({round_type})",
+    ]
+    if scheduled_at:
+        text_lines.append(f"- Date & Time: {scheduled_at}")
+    if interviewer:
+        text_lines.append(f"- Interviewer: {interviewer}")
+    if meeting_link:
+        text_lines.append(f"- Meeting / Assessment Link: {meeting_link}")
+    text_lines.extend(
+        [
+            "",
+            "Kindly join on time using the link above. If you have any questions, please reach out to our recruiting team.",
+            "",
+            "Best of luck,",
+            "— Recruit AI Hiring Team",
+        ]
+    )
+    text_body = "\n".join(text_lines)
+
+    detail_rows = (
+        f'<tr><td style="padding:4px 0;font-size:13px;"><strong>Role:</strong> {escape(job.title)} ({escape(job.department)})</td></tr>'
+        f'<tr><td style="padding:4px 0;font-size:13px;"><strong>Round:</strong> {escape(round_title)} ({escape(round_type)})</td></tr>'
+    )
+    if scheduled_at:
+        detail_rows += f'<tr><td style="padding:4px 0;font-size:13px;"><strong>Date &amp; Time:</strong> {escape(scheduled_at)}</td></tr>'
+    if interviewer:
+        detail_rows += f'<tr><td style="padding:4px 0;font-size:13px;"><strong>Interviewer:</strong> {escape(interviewer)}</td></tr>'
+    if meeting_link:
+        safe_link = escape(meeting_link)
+        detail_rows += f'<tr><td style="padding:4px 0;font-size:13px;"><strong>Meeting Link:</strong> <a href="{safe_link}" style="color:#4f46e5;font-weight:600;text-decoration:underline;">{safe_link}</a></td></tr>'
+
+    join_cta = ""
+    if meeting_link:
+        safe_link = escape(meeting_link)
+        join_cta = f"""
+        <div style="margin-top:20px;text-align:center;">
+          <a href="{safe_link}" style="display:inline-block;background-color:#4f46e5;color:#ffffff;font-size:13px;font-weight:700;text-decoration:none;padding:12px 24px;border-radius:10px;">
+            Join Interview / Open Link →
+          </a>
+        </div>"""
+
+    body_html = f"""
+      <p style="margin:0 0 16px;font-size:14px;line-height:1.6;">Hi <strong>{escape(candidate_name)}</strong>,</p>
+      <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">
+        Your <strong>{escape(round_title)}</strong> for the <strong>{escape(job.title)}</strong> role has been scheduled. Kindly join on time using the details below.
+      </p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e0e7ff;border-radius:12px;background-color:#eef2ff;padding:16px;margin-bottom:16px;">
+        {detail_rows}
+      </table>
+      {join_cta}
+      <p style="margin:18px 0 0;font-size:13px;line-height:1.6;color:#475569;">
+        Please test your audio/video and internet connection a few minutes before the scheduled start time. Best of luck!
+      </p>
+    """
+    html_body = _wrap_html(
+        "Interview Scheduled",
+        f"{job.title} · {round_title}",
+        body_html,
+    )
+    return subject, text_body, html_body
