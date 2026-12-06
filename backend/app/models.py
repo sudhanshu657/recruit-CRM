@@ -405,3 +405,25 @@ class AssessmentSubmitResultOut(BaseModel):
     total_questions: int
     time_taken_seconds: int = 0
     submitted_at: str
+
+
+class EmailSettingsOut(BaseModel):
+    email_enabled: bool = False
+    smtp_configured: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    from_email: str = ""
+    updated_at: Optional[str] = None
+
+
+class EmailSettingsUpdateRequest(BaseModel):
+    email_enabled: bool
+
+
+class EmailTestRequest(BaseModel):
+    to_email: Optional[str] = None
+
+
+class EmailTestResponse(BaseModel):
+    sent: bool
+    detail: str

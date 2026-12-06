@@ -1,6 +1,7 @@
 import io
 import os
 import re
+import threading
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -11,7 +12,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
-from . import auth, question_generator, resume_parser, scorer, storage
+from . import auth, mail, question_generator, resume_parser, scorer, storage
 from .models import (
     ApplicationOut,
     ApplicationSubmitResponse,
@@ -30,6 +31,10 @@ from .models import (
     CandidateApplicationTrackingOut,
     CandidateAssessmentAttemptPaperOut,
     CandidateAssignedAssessmentOut,
+    EmailSettingsOut,
+    EmailSettingsUpdateRequest,
+    EmailTestRequest,
+    EmailTestResponse,
     JobCreateRequest,
     JobPipelineResponse,
     JobPost,
@@ -141,12 +146,30 @@ def get_jobs(_: UserOut = Depends(auth.get_current_user)):
     return storage.list_jobs()
 
 
+def _run_email_in_background(fn, **kwargs) -> None:
+    """Dispatch email in a daemon thread only if email notifications are enabled."""
+    if not storage.get_email_enabled():
+        return
+    threading.Thread(
+        target=fn,
+        kwargs={"email_enabled": True, **kwargs},
+        daemon=True,
+    ).start()
+
+
 @app.post("/api/jobs", response_model=JobPost, status_code=201)
 def create_job(
     payload: JobCreateRequest,
-    _: UserOut = Depends(auth.require_recruiter),
+    current_user: UserOut = Depends(auth.require_recruiter),
 ):
-    return storage.create_job(payload)
+    job = storage.create_job(payload)
+    _run_email_in_background(
+        mail.send_job_posted_email,
+        recruiter_email=current_user.email,
+        recruiter_name=current_user.full_name,
+        job=job,
+    )
+    return job
 
 
 @app.put("/api/jobs/{job_id}", response_model=JobPost)
@@ -473,6 +496,13 @@ async def apply_to_job(
         extracted_text=extracted_text,
         applicant_user_id=current_user.id,
     )
+    _run_email_in_background(
+        mail.send_application_received_email,
+        candidate_email=email.strip(),
+        candidate_name=full_name.strip(),
+        job=job,
+        application_id=application.id,
+    )
     return ApplicationSubmitResponse(
         application=application,
         message=f"Application submitted successfully for {job.title}.",
@@ -565,7 +595,21 @@ def proceed_to_pipeline(
     job = storage.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job post not found.")
-    return storage.proceed_candidate_to_pipeline(job_id, payload)
+    entry = storage.proceed_candidate_to_pipeline(job_id, payload)
+    if entry.email:
+        rounds = storage.get_job_pipeline_rounds(job_id)
+        first_round = next(
+            (r for r in rounds if r.id == entry.current_round_id),
+            rounds[0] if rounds else None,
+        )
+        _run_email_in_background(
+            mail.send_candidate_shortlisted_email,
+            candidate_email=entry.email,
+            candidate_name=entry.candidate_name,
+            job=job,
+            first_round=first_round,
+        )
+    return entry
 
 
 @app.patch("/api/pipeline-candidates/{entry_id}", response_model=PipelineCandidateOut)
@@ -574,9 +618,49 @@ def patch_pipeline_candidate(
     payload: PipelineCandidateUpdateRequest,
     _: UserOut = Depends(auth.require_recruiter),
 ):
+    previous = storage.get_pipeline_candidate(entry_id)
     updated = storage.update_pipeline_candidate(entry_id, payload)
     if not updated:
         raise HTTPException(status_code=404, detail="Pipeline candidate not found.")
+    if updated.email:
+        job = storage.get_job(updated.job_id)
+        if job:
+            if updated.status == "rejected" and (not previous or previous.status != "rejected"):
+                _run_email_in_background(
+                    mail.send_candidate_rejected_email,
+                    candidate_email=updated.email,
+                    candidate_name=updated.candidate_name,
+                    job=job,
+                )
+            elif updated.status == "hired" and (not previous or previous.status != "hired"):
+                _run_email_in_background(
+                    mail.send_pipeline_round_advanced_email,
+                    candidate_email=updated.email,
+                    candidate_name=updated.candidate_name,
+                    job=job,
+                    round_info=None,
+                    is_hired=True,
+                )
+            elif (
+                updated.status == "in_progress"
+                and previous is not None
+                and updated.current_round_id != previous.current_round_id
+            ):
+                rounds = storage.get_job_pipeline_rounds(updated.job_id)
+                round_info = next(
+                    (r for r in rounds if r.id == updated.current_round_id),
+                    None,
+                )
+                _run_email_in_background(
+                    mail.send_pipeline_round_advanced_email,
+                    candidate_email=updated.email,
+                    candidate_name=updated.candidate_name,
+                    job=job,
+                    round_info=round_info,
+                    is_hired=False,
+                    scheduled_at=updated.scheduled_at,
+                    meeting_link=updated.meeting_link,
+                )
     return updated
 
 
@@ -760,4 +844,53 @@ async def generate_assessment_questions(
         assessment=updated,
         added_question_ids=[q.id for q in generated],
         generator_used=generator_used,
+    )
+
+
+@app.get("/api/settings/email", response_model=EmailSettingsOut)
+def get_email_settings(_: UserOut = Depends(auth.require_recruiter)):
+    enabled, updated_at = storage.get_email_settings_record()
+    smtp = mail.get_smtp_status()
+    return EmailSettingsOut(
+        email_enabled=enabled,
+        smtp_configured=bool(smtp["smtp_configured"]),
+        smtp_host=str(smtp["smtp_host"]),
+        smtp_port=int(smtp["smtp_port"]),
+        from_email=str(smtp["from_email"]),
+        updated_at=updated_at,
+    )
+
+
+@app.put("/api/settings/email", response_model=EmailSettingsOut)
+def update_email_settings(
+    payload: EmailSettingsUpdateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    enabled, updated_at = storage.set_email_enabled(payload.email_enabled)
+    smtp = mail.get_smtp_status()
+    return EmailSettingsOut(
+        email_enabled=enabled,
+        smtp_configured=bool(smtp["smtp_configured"]),
+        smtp_host=str(smtp["smtp_host"]),
+        smtp_port=int(smtp["smtp_port"]),
+        from_email=str(smtp["from_email"]),
+        updated_at=updated_at,
+    )
+
+
+@app.post("/api/settings/email/test", response_model=EmailTestResponse)
+def test_email_settings(
+    payload: EmailTestRequest,
+    current_user: UserOut = Depends(auth.require_recruiter),
+):
+    enabled = storage.get_email_enabled()
+    target_email = (payload.to_email or current_user.email).strip()
+    result = mail.send_test_email(
+        email_enabled=enabled,
+        to_email=target_email,
+        recipient_name=current_user.full_name,
+    )
+    return EmailTestResponse(
+        sent=bool(result.get("sent")),
+        detail=str(result.get("reason") or ""),
     )

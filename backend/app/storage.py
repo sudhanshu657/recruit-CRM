@@ -51,6 +51,7 @@ PIPELINES_FILE = DATA_DIR / "pipelines.json"
 PIPELINE_CANDIDATES_FILE = DATA_DIR / "pipeline_candidates.json"
 ASSESSMENTS_FILE = DATA_DIR / "assessments.json"
 ASSESSMENT_SUBMISSIONS_FILE = DATA_DIR / "assessment_submissions.json"
+SETTINGS_FILE = DATA_DIR / "settings.json"
 
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
@@ -391,6 +392,15 @@ def _ensure_db_initialized() -> None:
                         total_questions INTEGER NOT NULL DEFAULT 0,
                         time_taken_seconds INTEGER NOT NULL DEFAULT 0,
                         submitted_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        key TEXT PRIMARY KEY,
+                        value JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
                     )
                     """
                 )
@@ -1400,6 +1410,24 @@ def proceed_candidate_to_pipeline(
     return entry
 
 
+def get_pipeline_candidate(entry_id: str) -> Optional[PipelineCandidateOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM pipeline_candidates WHERE id = %s",
+                    (entry_id,),
+                )
+                row = cur.fetchone()
+                return _row_to_pipeline_candidate(row) if row else None
+    for item in _read_local_pipeline_candidates():
+        if item.id == entry_id:
+            return item
+    return None
+
+
 def update_pipeline_candidate(
     entry_id: str,
     payload: PipelineCandidateUpdateRequest,
@@ -2262,3 +2290,78 @@ def delete_assessment_submissions(assessment_id: str) -> None:
         if item.get("assessment_id") != assessment_id
     ]
     _write_local_submissions(items)
+
+
+def _read_local_settings() -> Dict[str, dict]:
+    if not SETTINGS_FILE.exists():
+        return {}
+    return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+
+
+def _write_local_settings(data: Dict[str, dict]) -> None:
+    _ensure_data_dir()
+    SETTINGS_FILE.write_text(
+        json.dumps(data, indent=2),
+        encoding="utf-8",
+    )
+
+
+def get_email_settings_record() -> Tuple[bool, Optional[str]]:
+    """Return (email_enabled, updated_at) from Neon Postgres or local settings.json."""
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT value, updated_at FROM app_settings WHERE key = %s",
+                    ("email_notifications",),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return False, None
+                val = row["value"] or {}
+                upd = row["updated_at"]
+                upd_str = upd.isoformat() if isinstance(upd, datetime) else str(upd)
+                return bool(val.get("email_enabled", False)), upd_str
+
+    settings = _read_local_settings()
+    entry = settings.get("email_notifications")
+    if not isinstance(entry, dict):
+        return False, None
+    return bool(entry.get("email_enabled", False)), entry.get("updated_at")
+
+
+def get_email_enabled() -> bool:
+    enabled, _ = get_email_settings_record()
+    return enabled
+
+
+def set_email_enabled(enabled: bool) -> Tuple[bool, str]:
+    now = datetime.now(timezone.utc).isoformat()
+    payload = {"email_enabled": bool(enabled)}
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO app_settings (key, value, updated_at)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (key) DO UPDATE SET
+                        value = EXCLUDED.value,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    ("email_notifications", Jsonb(payload), now),
+                )
+            conn.commit()
+        return bool(enabled), now
+
+    settings = _read_local_settings()
+    settings["email_notifications"] = {
+        "email_enabled": bool(enabled),
+        "updated_at": now,
+    }
+    _write_local_settings(settings)
+    return bool(enabled), now

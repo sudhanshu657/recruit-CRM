@@ -20,9 +20,10 @@ from backend.app.main import (
     get_application_counts,
     get_assessment_by_id,
     get_assessments,
-    get_candidate_applications,
+        get_candidate_applications,
     get_candidate_assessment_detail,
     get_candidate_assessments,
+    get_email_settings,
     get_job_applications,
     get_job_pipeline,
     get_jobs,
@@ -36,6 +37,7 @@ from backend.app.main import (
     start_candidate_assessment,
     submit_candidate_assessment_endpoint,
     update_assessment_by_id,
+    update_email_settings,
     update_job_pipeline,
 )
 from backend.app.models import (
@@ -45,6 +47,7 @@ from backend.app.models import (
     AssessmentQuestion,
     AssessmentSubmitRequest,
     AssessmentUpdateRequest,
+    EmailSettingsUpdateRequest,
     JobCreateRequest,
     LoginRequest,
     ParseAndScoreResponse,
@@ -493,6 +496,53 @@ def main() -> None:
             finally:
                 del_asmt = delete_assessment_by_id(asmt.id, rec_auth.user)
                 assert del_asmt["deleted"] is True
+
+            # Verify Email Settings persistence + all centralized email templates
+            from backend.app.mail.templates import (
+                build_application_received_email,
+                build_candidate_rejected_email,
+                build_candidate_shortlisted_email,
+                build_job_posted_email,
+                build_pipeline_round_advanced_email,
+            )
+
+            orig_email_settings = get_email_settings(rec_auth.user)
+            try:
+                toggled = update_email_settings(
+                    EmailSettingsUpdateRequest(email_enabled=not orig_email_settings.email_enabled),
+                    rec_auth.user,
+                )
+                assert toggled.email_enabled == (not orig_email_settings.email_enabled)
+                subj1, txt1, html1 = build_job_posted_email(rec_auth.user.full_name, created)
+                assert created.title in subj1 and created.id in txt1 and "Job Post Published" in html1
+                subj2, txt2, html2 = build_application_received_email(
+                    cand_auth.user.full_name, created, "app-test123"
+                )
+                assert created.title in subj2 and "app-test123" in txt2 and "Application Confirmed" in html2
+                sample_round = PipelineRound(
+                    id="r1",
+                    title="Technical Screening",
+                    round_type="Technical",
+                    description="Core problem solving",
+                )
+                subj3, txt3, html3 = build_candidate_shortlisted_email(
+                    cand_auth.user.full_name, created, sample_round
+                )
+                assert "Technical Screening" in subj3 and "shortlisted" in txt3.lower() and "Shortlisted" in html3
+                subj4, txt4, html4 = build_pipeline_round_advanced_email(
+                    cand_auth.user.full_name, created, sample_round, is_hired=False
+                )
+                assert "Congratulations" in subj4 and "Technical Screening" in txt4 and "Next Round" in html4
+                subj5, txt5, html5 = build_candidate_rejected_email(
+                    cand_auth.user.full_name, created
+                )
+                assert created.title in subj5 and "personally" in txt5.lower() and "Thank You" in html5
+                print("EMAIL SETTINGS & 5 TEMPLATES OK")
+            finally:
+                update_email_settings(
+                    EmailSettingsUpdateRequest(email_enabled=orig_email_settings.email_enabled),
+                    rec_auth.user,
+                )
 
             print("ALL SMOKE CHECKS PASSED")
         finally:

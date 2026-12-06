@@ -375,3 +375,17 @@ export interface AssessmentSubmitResult {
   time_taken_seconds: number;
   submitted_at: string;
 }
+
+export interface EmailSettingsOut {
+  email_enabled: boolean;
+  smtp_configured: boolean;
+  smtp_host: string;
+  smtp_port: number;
+  from_email: string;
+  updated_at?: string | null;
+}
+
+export interface EmailTestResponse {
+  sent: boolean;
+  detail: string;
+}

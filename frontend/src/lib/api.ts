@@ -12,6 +12,8 @@ import type {
   CandidateApplicationTracking,
   CandidateAssessmentAttemptPaper,
   CandidateAssignedAssessment,
+  EmailSettingsOut,
+  EmailTestResponse,
   HealthResponse,
   JobPayload,
   JobPipelineResponse,
@@ -519,6 +521,39 @@ export async function submitCandidateAssessment(
       body: JSON.stringify(payload),
     }
   );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchEmailSettings(): Promise<EmailSettingsOut> {
+  const res = await fetch(`${API_BASE}/api/settings/email`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function updateEmailSettings(
+  email_enabled: boolean
+): Promise<EmailSettingsOut> {
+  const res = await fetch(`${API_BASE}/api/settings/email`, {
+    method: "PUT",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ email_enabled }),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function sendTestEmail(
+  to_email?: string
+): Promise<EmailTestResponse> {
+  const res = await fetch(`${API_BASE}/api/settings/email/test`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ to_email: to_email || null }),
+  });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
