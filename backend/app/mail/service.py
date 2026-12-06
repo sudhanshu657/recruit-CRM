@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from dotenv import load_dotenv
+import httpx
 
 from ..models import JobPost, PipelineRound
 from .templates import (
@@ -51,8 +52,36 @@ def _smtp_config() -> Dict[str, object]:
     }
 
 
+def _brevo_config() -> Dict[str, str]:
+    api_key = os.getenv("BREVO_API_KEY", "").strip()
+    from_email = (
+        os.getenv("BREVO_SENDER_EMAIL", "").strip()
+        or os.getenv("SMTP_FROM_EMAIL", "").strip()
+        or os.getenv("SMTP_USER", "").strip()
+    )
+    from_name = (
+        os.getenv("BREVO_SENDER_NAME", "").strip()
+        or os.getenv("SMTP_FROM_NAME", "Recruit AI").strip()
+        or "Recruit AI"
+    )
+    return {
+        "api_key": api_key,
+        "from_email": from_email,
+        "from_name": from_name,
+    }
+
+
 def get_smtp_status() -> Dict[str, object]:
-    """Return non-sensitive SMTP configuration status for the Settings UI."""
+    """Return non-sensitive mail transport status for the Settings UI."""
+    brevo = _brevo_config()
+    if brevo["api_key"] and brevo["from_email"]:
+        return {
+            "smtp_configured": True,
+            "smtp_host": "api.brevo.com",
+            "smtp_port": 443,
+            "from_email": brevo["from_email"],
+        }
+
     cfg = _smtp_config()
     configured = bool(cfg["host"] and cfg["from_email"] and cfg["password"])
     return {
@@ -63,12 +92,59 @@ def get_smtp_status() -> Dict[str, object]:
     }
 
 
+def _send_brevo_message(
+    to_email: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+    brevo: Dict[str, str],
+) -> Dict[str, object]:
+    try:
+        resp = httpx.post(
+            "https://api.brevo.com/v3/smtp/email",
+            headers={
+                "api-key": brevo["api_key"],
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            json={
+                "sender": {
+                    "name": brevo["from_name"],
+                    "email": brevo["from_email"],
+                },
+                "to": [{"email": to_email}],
+                "subject": subject,
+                "htmlContent": html_body,
+                "textContent": text_body,
+            },
+            timeout=12.0,
+        )
+        if 200 <= resp.status_code < 300:
+            return {"sent": True, "reason": "ok"}
+        return {
+            "sent": False,
+            "reason": f"Brevo API error ({resp.status_code}): {resp.text[:200]}",
+        }
+    except Exception as exc:
+        logger.warning("Brevo email send failed for %s: %s", to_email, exc)
+        return {"sent": False, "reason": str(exc)}
+
+
 def _send_smtp_message(
     to_email: str,
     subject: str,
     text_body: str,
     html_body: str,
 ) -> Dict[str, object]:
+    brevo = _brevo_config()
+    if brevo["api_key"]:
+        if not brevo["from_email"]:
+            return {
+                "sent": False,
+                "reason": "BREVO_API_KEY is set, but sender email is missing (set SMTP_FROM_EMAIL or BREVO_SENDER_EMAIL).",
+            }
+        return _send_brevo_message(to_email, subject, text_body, html_body, brevo)
+
     cfg = _smtp_config()
     host = str(cfg["host"])
     port = int(cfg["port"])
