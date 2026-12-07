@@ -24,6 +24,8 @@ from .models import (
     CandidateAssignedAssessmentOut,
     CandidateProfile,
     CandidateQuestionOut,
+    DocumentTemplateOut,
+    HiredCandidateOption,
     JobCreateRequest,
     JobPost,
     JobTemplate,
@@ -52,6 +54,8 @@ PIPELINE_CANDIDATES_FILE = DATA_DIR / "pipeline_candidates.json"
 ASSESSMENTS_FILE = DATA_DIR / "assessments.json"
 ASSESSMENT_SUBMISSIONS_FILE = DATA_DIR / "assessment_submissions.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
+DOCUMENT_TEMPLATES_FILE = DATA_DIR / "document_templates.json"
+DOCUMENT_FILES_DIR = DATA_DIR / "document_files"
 
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
@@ -400,6 +404,23 @@ def _ensure_db_initialized() -> None:
                     CREATE TABLE IF NOT EXISTS app_settings (
                         key TEXT PRIMARY KEY,
                         value JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS document_templates (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL DEFAULT 'Offer Letter',
+                        filename TEXT NOT NULL,
+                        file_type TEXT NOT NULL,
+                        detected_keys JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        extracted_text TEXT NOT NULL DEFAULT '',
+                        file_bytes BYTEA,
+                        created_by TEXT NOT NULL DEFAULT '',
+                        created_at TIMESTAMPTZ NOT NULL,
                         updated_at TIMESTAMPTZ NOT NULL
                     )
                     """
@@ -2365,3 +2386,239 @@ def set_email_enabled(enabled: bool) -> Tuple[bool, str]:
     }
     _write_local_settings(settings)
     return bool(enabled), now
+
+
+def _read_local_doc_templates() -> List[DocumentTemplateOut]:
+    if not DOCUMENT_TEMPLATES_FILE.exists():
+        return []
+    raw = json.loads(DOCUMENT_TEMPLATES_FILE.read_text(encoding="utf-8"))
+    return [DocumentTemplateOut(**item) for item in raw]
+
+
+def _write_local_doc_templates(items: List[DocumentTemplateOut]) -> None:
+    _ensure_data_dir()
+    DOCUMENT_TEMPLATES_FILE.write_text(
+        json.dumps([item.model_dump() for item in items], indent=2),
+        encoding="utf-8",
+    )
+
+
+def _row_to_doc_template(row: dict) -> DocumentTemplateOut:
+    created = row["created_at"]
+    updated = row["updated_at"]
+    return DocumentTemplateOut(
+        id=row["id"],
+        name=row["name"],
+        category=row.get("category") or "Offer Letter",
+        filename=row["filename"],
+        file_type=row["file_type"],
+        detected_keys=list(row.get("detected_keys") or []),
+        extracted_text=row.get("extracted_text") or "",
+        created_by=row.get("created_by") or "",
+        created_at=created.isoformat() if isinstance(created, datetime) else str(created),
+        updated_at=updated.isoformat() if isinstance(updated, datetime) else str(updated),
+    )
+
+
+def list_document_templates() -> List[DocumentTemplateOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT id, name, category, filename, file_type, detected_keys,
+                           extracted_text, created_by, created_at, updated_at
+                    FROM document_templates
+                    ORDER BY updated_at DESC
+                    """
+                )
+                return [_row_to_doc_template(row) for row in cur.fetchall()]
+    return _read_local_doc_templates()
+
+
+def create_document_template(
+    *,
+    name: str,
+    category: str,
+    filename: str,
+    file_type: str,
+    detected_keys: List[str],
+    extracted_text: str,
+    file_bytes: bytes,
+    created_by: str,
+) -> DocumentTemplateOut:
+    now = _utc_now()
+    tpl_id = f"doc-{uuid.uuid4().hex[:8]}"
+    record = DocumentTemplateOut(
+        id=tpl_id,
+        name=name.strip(),
+        category=category.strip() or "Offer Letter",
+        filename=filename.strip(),
+        file_type=file_type,
+        detected_keys=detected_keys,
+        extracted_text=extracted_text,
+        created_by=created_by.strip(),
+        created_at=now,
+        updated_at=now,
+    )
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO document_templates (
+                        id, name, category, filename, file_type, detected_keys,
+                        extracted_text, file_bytes, created_by, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        record.id,
+                        record.name,
+                        record.category,
+                        record.filename,
+                        record.file_type,
+                        Jsonb(record.detected_keys),
+                        record.extracted_text,
+                        file_bytes,
+                        record.created_by,
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+        return record
+
+    _ensure_data_dir()
+    DOCUMENT_FILES_DIR.mkdir(parents=True, exist_ok=True)
+    (DOCUMENT_FILES_DIR / f"{tpl_id}.{file_type}").write_bytes(file_bytes)
+    items = _read_local_doc_templates()
+    items.insert(0, record)
+    _write_local_doc_templates(items)
+    return record
+
+
+def get_document_template_with_bytes(
+    template_id: str,
+) -> Optional[Tuple[DocumentTemplateOut, bytes]]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM document_templates WHERE id = %s",
+                    (template_id,),
+                )
+                row = cur.fetchone()
+                if not row:
+                    return None
+                raw = bytes(row.get("file_bytes") or b"")
+                return _row_to_doc_template(row), raw
+
+    for item in _read_local_doc_templates():
+        if item.id == template_id:
+            file_path = DOCUMENT_FILES_DIR / f"{item.id}.{item.file_type}"
+            raw = file_path.read_bytes() if file_path.exists() else b""
+            return item, raw
+    return None
+
+
+def delete_document_template(template_id: str) -> bool:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM document_templates WHERE id = %s",
+                    (template_id,),
+                )
+                deleted = cur.rowcount > 0
+            conn.commit()
+        return deleted
+
+    items = _read_local_doc_templates()
+    remaining = [item for item in items if item.id != template_id]
+    if len(remaining) == len(items):
+        return False
+    for ext in ("docx", "pdf", "txt"):
+        p = DOCUMENT_FILES_DIR / f"{template_id}.{ext}"
+        if p.exists():
+            p.unlink()
+    _write_local_doc_templates(remaining)
+    return True
+
+
+def list_hired_candidates() -> List[HiredCandidateOption]:
+    """Return all candidates marked 'hired' across job pipelines, enriched with job fields."""
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT pc.id AS pipeline_entry_id,
+                           pc.candidate_name,
+                           pc.email,
+                           pc.phone,
+                           pc.job_id,
+                           pc.updated_at,
+                           j.title AS job_title,
+                           j.department,
+                           j.location,
+                           j.employment_type
+                    FROM pipeline_candidates pc
+                    LEFT JOIN jobs j ON j.id = pc.job_id
+                    WHERE pc.status = 'hired'
+                    ORDER BY pc.updated_at DESC
+                    """
+                )
+                rows = cur.fetchall()
+                out: List[HiredCandidateOption] = []
+                for row in rows:
+                    upd = row.get("updated_at")
+                    out.append(
+                        HiredCandidateOption(
+                            pipeline_entry_id=row["pipeline_entry_id"],
+                            candidate_name=row["candidate_name"],
+                            email=row.get("email") or "",
+                            phone=row.get("phone") or "",
+                            job_id=row["job_id"],
+                            job_title=row.get("job_title") or "Role",
+                            department=row.get("department") or "",
+                            location=row.get("location") or "",
+                            employment_type=row.get("employment_type") or "",
+                            updated_at=upd.isoformat() if isinstance(upd, datetime) else str(upd or ""),
+                        )
+                    )
+                return out
+
+    jobs_by_id = {j.id: j for j in list_jobs()}
+    candidates = [
+        c for c in _read_local_pipeline_candidates() if c.status == "hired"
+    ]
+    candidates.sort(key=lambda c: c.updated_at, reverse=True)
+    out_local: List[HiredCandidateOption] = []
+    for c in candidates:
+        job = jobs_by_id.get(c.job_id)
+        out_local.append(
+            HiredCandidateOption(
+                pipeline_entry_id=c.id,
+                candidate_name=c.candidate_name,
+                email=c.email,
+                phone=c.phone,
+                job_id=c.job_id,
+                job_title=job.title if job else "Role",
+                department=job.department if job else "",
+                location=job.location if job else "",
+                employment_type=job.employment_type if job else "",
+                updated_at=c.updated_at,
+            )
+        )
+    return out_local

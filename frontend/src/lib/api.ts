@@ -12,9 +12,13 @@ import type {
   CandidateApplicationTracking,
   CandidateAssessmentAttemptPaper,
   CandidateAssignedAssessment,
+  DocumentGeneratePayload,
+  DocumentSystemKey,
+  DocumentTemplateOut,
   EmailSettingsOut,
   EmailTestResponse,
   HealthResponse,
+  HiredCandidateOption,
   JobPayload,
   JobPipelineResponse,
   JobPost,
@@ -556,4 +560,85 @@ export async function sendTestEmail(
   });
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
+}
+
+export async function fetchDocumentSystemKeys(): Promise<DocumentSystemKey[]> {
+  const res = await fetch(`${API_BASE}/api/document-templates/system-keys`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchHiredCandidates(): Promise<HiredCandidateOption[]> {
+  const res = await fetch(
+    `${API_BASE}/api/document-templates/hired-candidates`,
+    {
+      cache: "no-store",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function fetchDocumentTemplates(): Promise<DocumentTemplateOut[]> {
+  const res = await fetch(`${API_BASE}/api/document-templates`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function uploadDocumentTemplate(
+  formData: FormData
+): Promise<DocumentTemplateOut> {
+  const res = await fetch(`${API_BASE}/api/document-templates`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function deleteDocumentTemplate(id: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/document-templates/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function generateDocumentDownload(
+  templateId: string,
+  payload: DocumentGeneratePayload,
+  fallbackFilename: string
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/document-templates/${encodeURIComponent(templateId)}/generate`,
+    {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  const blob = await res.blob();
+  const disposition = res.headers.get("content-disposition") || "";
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectUrl);
 }

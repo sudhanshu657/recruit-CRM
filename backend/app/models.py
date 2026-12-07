@@ -1,4 +1,4 @@
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -428,3 +428,41 @@ class EmailTestRequest(BaseModel):
 class EmailTestResponse(BaseModel):
     sent: bool
     detail: str
+
+
+class DocumentSystemKey(BaseModel):
+    key: str
+    token: str
+    label: str
+    source: str
+
+
+class HiredCandidateOption(BaseModel):
+    pipeline_entry_id: str
+    candidate_name: str
+    email: str = ""
+    phone: str = ""
+    job_id: str
+    job_title: str
+    department: str = ""
+    location: str = ""
+    employment_type: str = ""
+    updated_at: str = ""
+
+
+class DocumentTemplateOut(BaseModel):
+    id: str
+    name: str
+    category: str = "Offer Letter"
+    filename: str
+    file_type: str
+    detected_keys: List[str] = Field(default_factory=list)
+    extracted_text: str = ""
+    created_by: str = ""
+    created_at: str
+    updated_at: str
+
+
+class DocumentGenerateRequest(BaseModel):
+    pipeline_entry_id: Optional[str] = None
+    values: Dict[str, str] = Field(default_factory=dict)

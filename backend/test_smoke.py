@@ -13,10 +13,12 @@ from backend.app.main import (
     create_assessment,
     create_job,
     delete_assessment_by_id,
+    delete_document_template_endpoint,
     delete_job,
     download_all_job_resumes,
     download_application_resume,
     generate_assessment_questions,
+    generate_document_endpoint,
     get_application_counts,
     get_assessment_by_id,
     get_assessments,
@@ -39,6 +41,7 @@ from backend.app.main import (
     update_assessment_by_id,
     update_email_settings,
     update_job_pipeline,
+    upload_document_template,
 )
 from backend.app.models import (
     AssessmentAnswerSubmission,
@@ -47,6 +50,7 @@ from backend.app.models import (
     AssessmentQuestion,
     AssessmentSubmitRequest,
     AssessmentUpdateRequest,
+    DocumentGenerateRequest,
     EmailSettingsUpdateRequest,
     JobCreateRequest,
     LoginRequest,
@@ -553,6 +557,49 @@ def main() -> None:
                     EmailSettingsUpdateRequest(email_enabled=orig_email_settings.email_enabled),
                     rec_auth.user,
                 )
+
+            # Verify Document Template upload + {{key}} auto-fill generation
+            from fastapi import UploadFile
+
+            tpl_doc = Document()
+            tpl_doc.add_paragraph(
+                "Offer for {{candidate_name}} as {{job_title}} joining {{date_of_joining}}."
+            )
+            tpl_buf = io.BytesIO()
+            tpl_doc.save(tpl_buf)
+            tpl_buf.seek(0)
+            up_file = UploadFile(filename="offer_tpl.docx", file=tpl_buf)
+            created_tpl = asyncio.run(
+                upload_document_template(
+                    name="Standard Offer Letter",
+                    category="Offer Letter",
+                    file=up_file,
+                    current_user=rec_auth.user,
+                )
+            )
+            try:
+                assert "candidate_name" in created_tpl.detected_keys
+                assert "date_of_joining" in created_tpl.detected_keys
+                gen_resp = generate_document_endpoint(
+                    created_tpl.id,
+                    DocumentGenerateRequest(
+                        values={
+                            "candidate_name": "Priya Sharma",
+                            "job_title": created.title,
+                            "date_of_joining": "Jan 15, 2027",
+                        }
+                    ),
+                    rec_auth.user,
+                )
+                filled_doc = Document(io.BytesIO(gen_resp.body))
+                filled_text = "\n".join(p.text for p in filled_doc.paragraphs)
+                assert "Priya Sharma" in filled_text
+                assert created.title in filled_text
+                assert "Jan 15, 2027" in filled_text
+                print("DOCUMENT TEMPLATES OK:", created_tpl.id)
+            finally:
+                del_tpl = delete_document_template_endpoint(created_tpl.id, rec_auth.user)
+                assert del_tpl["deleted"] is True
 
             print("ALL SMOKE CHECKS PASSED")
         finally:

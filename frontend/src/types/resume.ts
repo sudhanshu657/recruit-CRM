@@ -390,3 +390,41 @@ export interface EmailTestResponse {
   sent: boolean;
   detail: string;
 }
+
+export interface DocumentSystemKey {
+  key: string;
+  token: string;
+  label: string;
+  source: string;
+}
+
+export interface HiredCandidateOption {
+  pipeline_entry_id: string;
+  candidate_name: string;
+  email: string;
+  phone: string;
+  job_id: string;
+  job_title: string;
+  department: string;
+  location: string;
+  employment_type: string;
+  updated_at: string;
+}
+
+export interface DocumentTemplateOut {
+  id: string;
+  name: string;
+  category: string;
+  filename: string;
+  file_type: string;
+  detected_keys: string[];
+  extracted_text: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentGeneratePayload {
+  pipeline_entry_id?: string | null;
+  values: Record<string, string>;
+}

@@ -12,7 +12,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
-from . import auth, mail, question_generator, resume_parser, scorer, storage
+from . import auth, documents, mail, question_generator, resume_parser, scorer, storage
 from .models import (
     ApplicationOut,
     ApplicationSubmitResponse,
@@ -31,10 +31,14 @@ from .models import (
     CandidateApplicationTrackingOut,
     CandidateAssessmentAttemptPaperOut,
     CandidateAssignedAssessmentOut,
+    DocumentGenerateRequest,
+    DocumentSystemKey,
+    DocumentTemplateOut,
     EmailSettingsOut,
     EmailSettingsUpdateRequest,
     EmailTestRequest,
     EmailTestResponse,
+    HiredCandidateOption,
     JobCreateRequest,
     JobPipelineResponse,
     JobPost,
@@ -909,4 +913,133 @@ def test_email_settings(
     return EmailTestResponse(
         sent=bool(result.get("sent")),
         detail=str(result.get("reason") or ""),
+    )
+
+
+@app.get("/api/document-templates/system-keys", response_model=List[DocumentSystemKey])
+def get_document_system_keys(_: UserOut = Depends(auth.require_recruiter)):
+    return [DocumentSystemKey(**item) for item in documents.SYSTEM_TEMPLATE_KEYS]
+
+
+@app.get(
+    "/api/document-templates/hired-candidates",
+    response_model=List[HiredCandidateOption],
+)
+def get_hired_candidates(_: UserOut = Depends(auth.require_recruiter)):
+    return storage.list_hired_candidates()
+
+
+@app.get("/api/document-templates", response_model=List[DocumentTemplateOut])
+def list_document_templates_endpoint(_: UserOut = Depends(auth.require_recruiter)):
+    return storage.list_document_templates()
+
+
+@app.post("/api/document-templates", response_model=DocumentTemplateOut, status_code=201)
+async def upload_document_template(
+    name: str = Form(...),
+    category: str = Form("Offer Letter"),
+    file: UploadFile = File(...),
+    current_user: UserOut = Depends(auth.require_recruiter),
+):
+    if not name.strip():
+        raise HTTPException(status_code=400, detail="Template name is required.")
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Template file is required.")
+
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded template file is empty.")
+
+    try:
+        extracted_text, file_type = documents.extract_template_text(
+            file.filename, raw_bytes
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400, detail=f"Could not parse template file: {exc}"
+        ) from exc
+
+    detected_keys = documents.extract_template_placeholders(extracted_text)
+    return storage.create_document_template(
+        name=name.strip(),
+        category=category.strip() or "Offer Letter",
+        filename=file.filename,
+        file_type=file_type,
+        detected_keys=detected_keys,
+        extracted_text=extracted_text,
+        file_bytes=raw_bytes,
+        created_by=current_user.email,
+    )
+
+
+@app.delete("/api/document-templates/{template_id}")
+def delete_document_template_endpoint(
+    template_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    if not storage.delete_document_template(template_id):
+        raise HTTPException(status_code=404, detail="Document template not found.")
+    return {"deleted": True, "id": template_id}
+
+
+@app.post("/api/document-templates/{template_id}/generate")
+def generate_document_endpoint(
+    template_id: str,
+    payload: DocumentGenerateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    found = storage.get_document_template_with_bytes(template_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="Document template not found.")
+    tpl, raw_bytes = found
+
+    merged_values: Dict[str, str] = {
+        "offer_date": datetime.now(timezone.utc).strftime("%b %d, %Y"),
+        "company_name": "Recruit AI",
+    }
+
+    if payload.pipeline_entry_id:
+        hired_list = storage.list_hired_candidates()
+        matched = next(
+            (h for h in hired_list if h.pipeline_entry_id == payload.pipeline_entry_id),
+            None,
+        )
+        if matched:
+            merged_values.update(
+                {
+                    "candidate_name": matched.candidate_name,
+                    "candidate_email": matched.email,
+                    "candidate_phone": matched.phone,
+                    "job_title": matched.job_title,
+                    "department": matched.department,
+                    "location": matched.location,
+                    "employment_type": matched.employment_type,
+                }
+            )
+
+    for k, v in (payload.values or {}).items():
+        if v is not None:
+            merged_values[str(k).strip()] = str(v)
+
+    out_bytes, media_type, ext = documents.render_document_bytes(
+        file_type=tpl.file_type,
+        raw_bytes=raw_bytes,
+        extracted_text=tpl.extracted_text,
+        values=merged_values,
+    )
+
+    cand_slug = _safe_filename(
+        merged_values.get("candidate_name") or "candidate", "candidate"
+    )
+    tpl_slug = _safe_filename(tpl.name, "document")
+    download_name = f"{tpl_slug}_{cand_slug}.{ext}"
+
+    return Response(
+        content=out_bytes,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{download_name}"',
+        },
     )
