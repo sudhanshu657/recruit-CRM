@@ -12,6 +12,12 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .models import (
+    AIInterviewConfigOut,
+    AIInterviewConfigUpdateRequest,
+    AIInterviewEvaluation,
+    AIInterviewMessage,
+    AIInterviewQuestion,
+    AIInterviewSessionOut,
     ApplicationOut,
     AssessmentCreateRequest,
     AssessmentOut,
@@ -56,6 +62,8 @@ ASSESSMENT_SUBMISSIONS_FILE = DATA_DIR / "assessment_submissions.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
 DOCUMENT_TEMPLATES_FILE = DATA_DIR / "document_templates.json"
 DOCUMENT_FILES_DIR = DATA_DIR / "document_files"
+AI_INTERVIEW_CONFIGS_FILE = DATA_DIR / "ai_interview_configs.json"
+AI_INTERVIEW_SESSIONS_FILE = DATA_DIR / "ai_interview_sessions.json"
 
 _DB_INIT_LOCK = threading.Lock()
 _DB_INITIALIZED = False
@@ -401,6 +409,52 @@ def _ensure_db_initialized() -> None:
                 )
                 cur.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS ai_interview_configs (
+                        job_id TEXT PRIMARY KEY,
+                        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                        bot_persona TEXT NOT NULL DEFAULT 'Technical Screener',
+                        difficulty TEXT NOT NULL DEFAULT 'Mid-Level',
+                        num_questions INTEGER NOT NULL DEFAULT 5,
+                        duration_minutes INTEGER NOT NULL DEFAULT 20,
+                        passing_score INTEGER NOT NULL DEFAULT 70,
+                        focus_areas JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        custom_instructions TEXT NOT NULL DEFAULT '',
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_interview_sessions (
+                        id TEXT PRIMARY KEY,
+                        job_id TEXT NOT NULL,
+                        job_title TEXT NOT NULL,
+                        candidate_name TEXT NOT NULL,
+                        candidate_email TEXT NOT NULL,
+                        application_id TEXT,
+                        resume_score INTEGER,
+                        status TEXT NOT NULL DEFAULT 'invited',
+                        ai_interview_score INTEGER,
+                        recommendation TEXT NOT NULL DEFAULT 'Awaiting Response',
+                        moved_to_round_2 BOOLEAN NOT NULL DEFAULT FALSE,
+                        bot_persona TEXT NOT NULL DEFAULT 'Technical Screener',
+                        difficulty TEXT NOT NULL DEFAULT 'Mid-Level',
+                        duration_minutes INTEGER NOT NULL DEFAULT 20,
+                        passing_score INTEGER NOT NULL DEFAULT 70,
+                        focus_areas JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        current_question_index INTEGER NOT NULL DEFAULT 0,
+                        evaluation JSONB,
+                        invited_at TIMESTAMPTZ NOT NULL,
+                        started_at TIMESTAMPTZ,
+                        completed_at TIMESTAMPTZ,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS app_settings (
                         key TEXT PRIMARY KEY,
                         value JSONB NOT NULL,
@@ -559,6 +613,52 @@ def _ensure_db_initialized() -> None:
                 )
                 cur.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS ai_interview_configs (
+                        job_id TEXT PRIMARY KEY,
+                        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                        bot_persona TEXT NOT NULL DEFAULT 'Technical Screener',
+                        difficulty TEXT NOT NULL DEFAULT 'Mid-Level',
+                        num_questions INTEGER NOT NULL DEFAULT 5,
+                        duration_minutes INTEGER NOT NULL DEFAULT 20,
+                        passing_score INTEGER NOT NULL DEFAULT 70,
+                        focus_areas JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        custom_instructions TEXT NOT NULL DEFAULT '',
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_interview_sessions (
+                        id TEXT PRIMARY KEY,
+                        job_id TEXT NOT NULL,
+                        job_title TEXT NOT NULL,
+                        candidate_name TEXT NOT NULL,
+                        candidate_email TEXT NOT NULL,
+                        application_id TEXT,
+                        resume_score INTEGER,
+                        status TEXT NOT NULL DEFAULT 'invited',
+                        ai_interview_score INTEGER,
+                        recommendation TEXT NOT NULL DEFAULT 'Awaiting Response',
+                        moved_to_round_2 BOOLEAN NOT NULL DEFAULT FALSE,
+                        bot_persona TEXT NOT NULL DEFAULT 'Technical Screener',
+                        difficulty TEXT NOT NULL DEFAULT 'Mid-Level',
+                        duration_minutes INTEGER NOT NULL DEFAULT 20,
+                        passing_score INTEGER NOT NULL DEFAULT 70,
+                        focus_areas JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        current_question_index INTEGER NOT NULL DEFAULT 0,
+                        evaluation JSONB,
+                        invited_at TIMESTAMPTZ NOT NULL,
+                        started_at TIMESTAMPTZ,
+                        completed_at TIMESTAMPTZ,
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
                     CREATE INDEX IF NOT EXISTS idx_pipeline_candidates_job
                     ON pipeline_candidates (job_id, created_at DESC)
                     """
@@ -601,6 +701,52 @@ def _ensure_db_initialized() -> None:
                         total_questions INTEGER NOT NULL DEFAULT 0,
                         time_taken_seconds INTEGER NOT NULL DEFAULT 0,
                         submitted_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_interview_configs (
+                        job_id TEXT PRIMARY KEY,
+                        enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                        bot_persona TEXT NOT NULL DEFAULT 'Technical Screener',
+                        difficulty TEXT NOT NULL DEFAULT 'Mid-Level',
+                        num_questions INTEGER NOT NULL DEFAULT 5,
+                        duration_minutes INTEGER NOT NULL DEFAULT 20,
+                        passing_score INTEGER NOT NULL DEFAULT 70,
+                        focus_areas JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        custom_instructions TEXT NOT NULL DEFAULT '',
+                        updated_at TIMESTAMPTZ NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ai_interview_sessions (
+                        id TEXT PRIMARY KEY,
+                        job_id TEXT NOT NULL,
+                        job_title TEXT NOT NULL,
+                        candidate_name TEXT NOT NULL,
+                        candidate_email TEXT NOT NULL,
+                        application_id TEXT,
+                        resume_score INTEGER,
+                        status TEXT NOT NULL DEFAULT 'invited',
+                        ai_interview_score INTEGER,
+                        recommendation TEXT NOT NULL DEFAULT 'Awaiting Response',
+                        moved_to_round_2 BOOLEAN NOT NULL DEFAULT FALSE,
+                        bot_persona TEXT NOT NULL DEFAULT 'Technical Screener',
+                        difficulty TEXT NOT NULL DEFAULT 'Mid-Level',
+                        duration_minutes INTEGER NOT NULL DEFAULT 20,
+                        passing_score INTEGER NOT NULL DEFAULT 70,
+                        focus_areas JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        questions JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+                        current_question_index INTEGER NOT NULL DEFAULT 0,
+                        evaluation JSONB,
+                        invited_at TIMESTAMPTZ NOT NULL,
+                        started_at TIMESTAMPTZ,
+                        completed_at TIMESTAMPTZ,
+                        updated_at TIMESTAMPTZ NOT NULL
                     )
                     """
                 )
@@ -2622,3 +2768,373 @@ def list_hired_candidates() -> List[HiredCandidateOption]:
             )
         )
     return out_local
+
+
+# ---------------------------------------------------------------------------
+# AI Interview Configs (per job position) & Sessions
+# ---------------------------------------------------------------------------
+
+
+def _default_ai_config_for_job(job: JobPost) -> AIInterviewConfigOut:
+    return AIInterviewConfigOut(
+        job_id=job.id,
+        job_title=job.title,
+        department=job.department,
+        required_skills=list(job.required_skills),
+        enabled=True,
+        bot_persona="Technical Screener",
+        difficulty="Senior" if "senior" in job.title.lower() or job.min_experience_years >= 4 else "Mid-Level",
+        num_questions=5,
+        duration_minutes=20,
+        passing_score=70,
+        focus_areas=list(job.required_skills[:5]),
+        custom_instructions="",
+        updated_at=job.updated_at,
+    )
+
+
+def _read_local_ai_configs() -> Dict[str, dict]:
+    _ensure_data_dir()
+    if not AI_INTERVIEW_CONFIGS_FILE.exists():
+        return {}
+    try:
+        data = json.loads(AI_INTERVIEW_CONFIGS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_local_ai_configs(configs: Dict[str, dict]) -> None:
+    _ensure_data_dir()
+    AI_INTERVIEW_CONFIGS_FILE.write_text(
+        json.dumps(configs, indent=2), encoding="utf-8"
+    )
+
+
+def list_ai_interview_configs() -> List[AIInterviewConfigOut]:
+    jobs = list_jobs()
+    db_url = _database_url()
+    saved_map: Dict[str, dict] = {}
+
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM ai_interview_configs")
+                for row in cur.fetchall():
+                    upd = row.get("updated_at")
+                    saved_map[row["job_id"]] = {
+                        "enabled": bool(row.get("enabled", True)),
+                        "bot_persona": row.get("bot_persona") or "Technical Screener",
+                        "difficulty": row.get("difficulty") or "Mid-Level",
+                        "num_questions": int(row.get("num_questions") or 5),
+                        "duration_minutes": int(row.get("duration_minutes") or 20),
+                        "passing_score": int(row.get("passing_score") or 70),
+                        "focus_areas": list(row.get("focus_areas") or []),
+                        "custom_instructions": row.get("custom_instructions") or "",
+                        "updated_at": upd.isoformat() if isinstance(upd, datetime) else str(upd or ""),
+                    }
+    else:
+        saved_map = _read_local_ai_configs()
+
+    out: List[AIInterviewConfigOut] = []
+    for job in jobs:
+        base = _default_ai_config_for_job(job)
+        if job.id in saved_map:
+            cfg = saved_map[job.id]
+            out.append(
+                AIInterviewConfigOut(
+                    job_id=job.id,
+                    job_title=job.title,
+                    department=job.department,
+                    required_skills=list(job.required_skills),
+                    enabled=bool(cfg.get("enabled", True)),
+                    bot_persona=cfg.get("bot_persona") or base.bot_persona,
+                    difficulty=cfg.get("difficulty") or base.difficulty,
+                    num_questions=int(cfg.get("num_questions") or base.num_questions),
+                    duration_minutes=int(cfg.get("duration_minutes") or base.duration_minutes),
+                    passing_score=int(cfg.get("passing_score") if cfg.get("passing_score") is not None else base.passing_score),
+                    focus_areas=list(cfg.get("focus_areas") or base.focus_areas),
+                    custom_instructions=cfg.get("custom_instructions") or "",
+                    updated_at=cfg.get("updated_at") or base.updated_at,
+                )
+            )
+        else:
+            out.append(base)
+    return out
+
+
+def get_ai_interview_config(job_id: str) -> Optional[AIInterviewConfigOut]:
+    for cfg in list_ai_interview_configs():
+        if cfg.job_id == job_id:
+            return cfg
+    return None
+
+
+def upsert_ai_interview_config(
+    job: JobPost, payload: AIInterviewConfigUpdateRequest
+) -> AIInterviewConfigOut:
+    now = datetime.now(timezone.utc).isoformat()
+    focus = [s.strip() for s in payload.focus_areas if s.strip()]
+    if not focus:
+        focus = list(job.required_skills[:5])
+
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO ai_interview_configs (
+                        job_id, enabled, bot_persona, difficulty, num_questions,
+                        duration_minutes, passing_score, focus_areas, custom_instructions, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (job_id) DO UPDATE SET
+                        enabled = EXCLUDED.enabled,
+                        bot_persona = EXCLUDED.bot_persona,
+                        difficulty = EXCLUDED.difficulty,
+                        num_questions = EXCLUDED.num_questions,
+                        duration_minutes = EXCLUDED.duration_minutes,
+                        passing_score = EXCLUDED.passing_score,
+                        focus_areas = EXCLUDED.focus_areas,
+                        custom_instructions = EXCLUDED.custom_instructions,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (
+                        job.id,
+                        payload.enabled,
+                        payload.bot_persona.strip() or "Technical Screener",
+                        payload.difficulty,
+                        payload.num_questions,
+                        payload.duration_minutes,
+                        payload.passing_score,
+                        Jsonb(focus),
+                        payload.custom_instructions.strip(),
+                        now,
+                    ),
+                )
+    else:
+        configs = _read_local_ai_configs()
+        configs[job.id] = {
+            "enabled": payload.enabled,
+            "bot_persona": payload.bot_persona.strip() or "Technical Screener",
+            "difficulty": payload.difficulty,
+            "num_questions": payload.num_questions,
+            "duration_minutes": payload.duration_minutes,
+            "passing_score": payload.passing_score,
+            "focus_areas": focus,
+            "custom_instructions": payload.custom_instructions.strip(),
+            "updated_at": now,
+        }
+        _write_local_ai_configs(configs)
+
+    return AIInterviewConfigOut(
+        job_id=job.id,
+        job_title=job.title,
+        department=job.department,
+        required_skills=list(job.required_skills),
+        enabled=payload.enabled,
+        bot_persona=payload.bot_persona.strip() or "Technical Screener",
+        difficulty=payload.difficulty,
+        num_questions=payload.num_questions,
+        duration_minutes=payload.duration_minutes,
+        passing_score=payload.passing_score,
+        focus_areas=focus,
+        custom_instructions=payload.custom_instructions.strip(),
+        updated_at=now,
+    )
+
+
+def _read_local_ai_sessions() -> List[AIInterviewSessionOut]:
+    _ensure_data_dir()
+    if not AI_INTERVIEW_SESSIONS_FILE.exists():
+        return []
+    try:
+        raw = json.loads(AI_INTERVIEW_SESSIONS_FILE.read_text(encoding="utf-8"))
+        return [AIInterviewSessionOut(**item) for item in raw]
+    except Exception:
+        return []
+
+
+def _write_local_ai_sessions(sessions: List[AIInterviewSessionOut]) -> None:
+    _ensure_data_dir()
+    AI_INTERVIEW_SESSIONS_FILE.write_text(
+        json.dumps([s.model_dump() for s in sessions], indent=2),
+        encoding="utf-8",
+    )
+
+
+def _row_to_ai_session(row: dict) -> AIInterviewSessionOut:
+    def _iso(val: object) -> Optional[str]:
+        if val is None:
+            return None
+        return val.isoformat() if isinstance(val, datetime) else str(val)
+
+    eval_raw = row.get("evaluation")
+    return AIInterviewSessionOut(
+        id=row["id"],
+        job_id=row["job_id"],
+        job_title=row["job_title"],
+        candidate_name=row["candidate_name"],
+        candidate_email=row["candidate_email"],
+        application_id=row.get("application_id"),
+        resume_score=row.get("resume_score"),
+        status=row.get("status") or "invited",
+        ai_interview_score=row.get("ai_interview_score"),
+        recommendation=row.get("recommendation") or "Awaiting Response",
+        moved_to_round_2=bool(row.get("moved_to_round_2", False)),
+        bot_persona=row.get("bot_persona") or "Technical Screener",
+        difficulty=row.get("difficulty") or "Mid-Level",
+        duration_minutes=int(row.get("duration_minutes") or 20),
+        passing_score=int(row.get("passing_score") or 70),
+        focus_areas=list(row.get("focus_areas") or []),
+        questions=[AIInterviewQuestion(**q) for q in (row.get("questions") or [])],
+        messages=[AIInterviewMessage(**m) for m in (row.get("messages") or [])],
+        current_question_index=int(row.get("current_question_index") or 0),
+        evaluation=AIInterviewEvaluation(**eval_raw) if eval_raw else None,
+        invited_at=_iso(row.get("invited_at")) or "",
+        started_at=_iso(row.get("started_at")),
+        completed_at=_iso(row.get("completed_at")),
+        updated_at=_iso(row.get("updated_at")) or "",
+    )
+
+
+def list_ai_interview_sessions(
+    job_id: Optional[str] = None, status: Optional[str] = None
+) -> List[AIInterviewSessionOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM ai_interview_sessions ORDER BY invited_at DESC"
+                )
+                sessions = [_row_to_ai_session(r) for r in cur.fetchall()]
+    else:
+        sessions = _read_local_ai_sessions()
+        sessions.sort(key=lambda s: s.invited_at, reverse=True)
+
+    if job_id:
+        sessions = [s for s in sessions if s.job_id == job_id]
+    if status:
+        sessions = [s for s in sessions if s.status == status]
+    return sessions
+
+
+def get_ai_interview_session(session_id: str) -> Optional[AIInterviewSessionOut]:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url, row_factory=dict_row) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM ai_interview_sessions WHERE id = %s",
+                    (session_id,),
+                )
+                row = cur.fetchone()
+                return _row_to_ai_session(row) if row else None
+    for s in _read_local_ai_sessions():
+        if s.id == session_id:
+            return s
+    return None
+
+
+def save_ai_interview_session(session: AIInterviewSessionOut) -> AIInterviewSessionOut:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO ai_interview_sessions (
+                        id, job_id, job_title, candidate_name, candidate_email,
+                        application_id, resume_score, status, ai_interview_score,
+                        recommendation, moved_to_round_2, bot_persona, difficulty,
+                        duration_minutes, passing_score, focus_areas, questions,
+                        messages, current_question_index, evaluation,
+                        invited_at, started_at, completed_at, updated_at
+                    ) VALUES (
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s, %s,
+                        %s, %s, %s,
+                        %s, %s, %s, %s
+                    )
+                    ON CONFLICT (id) DO UPDATE SET
+                        status = EXCLUDED.status,
+                        ai_interview_score = EXCLUDED.ai_interview_score,
+                        recommendation = EXCLUDED.recommendation,
+                        moved_to_round_2 = EXCLUDED.moved_to_round_2,
+                        questions = EXCLUDED.questions,
+                        messages = EXCLUDED.messages,
+                        current_question_index = EXCLUDED.current_question_index,
+                        evaluation = EXCLUDED.evaluation,
+                        started_at = EXCLUDED.started_at,
+                        completed_at = EXCLUDED.completed_at,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (
+                        session.id,
+                        session.job_id,
+                        session.job_title,
+                        session.candidate_name,
+                        session.candidate_email,
+                        session.application_id,
+                        session.resume_score,
+                        session.status,
+                        session.ai_interview_score,
+                        session.recommendation,
+                        session.moved_to_round_2,
+                        session.bot_persona,
+                        session.difficulty,
+                        session.duration_minutes,
+                        session.passing_score,
+                        Jsonb(session.focus_areas),
+                        Jsonb([q.model_dump() for q in session.questions]),
+                        Jsonb([m.model_dump() for m in session.messages]),
+                        session.current_question_index,
+                        Jsonb(session.evaluation.model_dump()) if session.evaluation else None,
+                        session.invited_at,
+                        session.started_at,
+                        session.completed_at,
+                        session.updated_at,
+                    ),
+                )
+        return session
+
+    sessions = _read_local_ai_sessions()
+    updated = False
+    for idx, existing in enumerate(sessions):
+        if existing.id == session.id:
+            sessions[idx] = session
+            updated = True
+            break
+    if not updated:
+        sessions.insert(0, session)
+    _write_local_ai_sessions(sessions)
+    return session
+
+
+def delete_ai_interview_session(session_id: str) -> bool:
+    db_url = _database_url()
+    if db_url:
+        _ensure_db_initialized()
+        with psycopg.connect(db_url) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM ai_interview_sessions WHERE id = %s",
+                    (session_id,),
+                )
+                return cur.rowcount > 0
+
+    sessions = _read_local_ai_sessions()
+    filtered = [s for s in sessions if s.id != session_id]
+    if len(filtered) == len(sessions):
+        return False
+    _write_local_ai_sessions(filtered)
+    return True
+

@@ -1,4 +1,10 @@
 import type {
+  AIInterviewConfigOut,
+  AIInterviewConfigUpdatePayload,
+  AIInterviewCreatePayload,
+  AIInterviewListResponse,
+  AIInterviewRoomOut,
+  AIInterviewSessionOut,
   ApplicationOut,
   ApplicationSubmitResponse,
   AssessmentGeneratePayload,
@@ -80,6 +86,7 @@ export async function fetchHealth(): Promise<HealthResponse> {
   return res.json();
 }
 
+
 export async function signupUser(payload: SignupPayload): Promise<AuthResponse> {
   const res = await fetch(`${API_BASE}/api/auth/signup`, {
     method: "POST",
@@ -89,6 +96,7 @@ export async function signupUser(payload: SignupPayload): Promise<AuthResponse> 
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
   const res = await fetch(`${API_BASE}/api/auth/login`, {
@@ -100,6 +108,7 @@ export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
   return res.json();
 }
 
+
 export async function fetchCurrentUser(): Promise<UserOut> {
   const res = await fetch(`${API_BASE}/api/auth/me`, {
     cache: "no-store",
@@ -108,6 +117,7 @@ export async function fetchCurrentUser(): Promise<UserOut> {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function fetchTemplates(): Promise<JobTemplate[]> {
   const res = await fetch(`${API_BASE}/api/templates`, {
@@ -118,6 +128,7 @@ export async function fetchTemplates(): Promise<JobTemplate[]> {
   return res.json();
 }
 
+
 export async function fetchJobs(): Promise<JobPost[]> {
   const res = await fetch(`${API_BASE}/api/jobs`, {
     cache: "no-store",
@@ -126,6 +137,7 @@ export async function fetchJobs(): Promise<JobPost[]> {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function createJob(payload: JobPayload): Promise<JobPost> {
   const res = await fetch(`${API_BASE}/api/jobs`, {
@@ -137,6 +149,7 @@ export async function createJob(payload: JobPayload): Promise<JobPost> {
   return res.json();
 }
 
+
 export async function updateJob(jobId: string, payload: JobPayload): Promise<JobPost> {
   const res = await fetch(`${API_BASE}/api/jobs/${jobId}`, {
     method: "PUT",
@@ -146,6 +159,7 @@ export async function updateJob(jobId: string, payload: JobPayload): Promise<Job
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function deleteJob(jobId: string): Promise<void> {
   const res = await fetch(`${API_BASE}/api/jobs/${jobId}`, {
@@ -165,6 +179,7 @@ export async function testKaggleEndpoint(kaggleUrl: string): Promise<KaggleHealt
   return res.json();
 }
 
+
 export async function fetchResults(jobId?: string): Promise<ParseAndScoreResponse[]> {
   const qs = jobId ? `?job_id=${encodeURIComponent(jobId)}` : "";
   const res = await fetch(`${API_BASE}/api/results${qs}`, {
@@ -174,6 +189,7 @@ export async function fetchResults(jobId?: string): Promise<ParseAndScoreRespons
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function parseAndScoreResume(params: {
   jobId: string;
@@ -204,6 +220,7 @@ export async function parseAndScoreResume(params: {
   return res.json();
 }
 
+
 export async function bulkParseAndScoreResumes(params: {
   jobId: string;
   files: File[];
@@ -231,6 +248,7 @@ export async function bulkParseAndScoreResumes(params: {
   return res.json();
 }
 
+
 export async function fetchApplicationCounts(): Promise<Record<string, number>> {
   const res = await fetch(`${API_BASE}/api/applications/counts`, {
     cache: "no-store",
@@ -239,6 +257,7 @@ export async function fetchApplicationCounts(): Promise<Record<string, number>> 
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function fetchJobApplications(
   jobId: string
@@ -250,6 +269,7 @@ export async function fetchJobApplications(
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function applyToJob(params: {
   jobId: string;
@@ -283,6 +303,7 @@ export async function applyToJob(params: {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export function getApplicantResumeUrl(appId: string): string {
   return `${API_BASE}/api/applications/${encodeURIComponent(appId)}/resume`;
@@ -328,6 +349,7 @@ export async function fetchJobPipeline(
   return res.json();
 }
 
+
 export async function saveJobPipelineRounds(
   jobId: string,
   rounds: PipelineRound[]
@@ -343,6 +365,7 @@ export async function saveJobPipelineRounds(
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function proceedCandidateToPipeline(
   jobId: string,
@@ -360,6 +383,7 @@ export async function proceedCandidateToPipeline(
   return res.json();
 }
 
+
 export async function updatePipelineCandidate(
   entryId: string,
   payload: PipelineCandidateUpdatePayload
@@ -375,6 +399,7 @@ export async function updatePipelineCandidate(
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function removePipelineCandidate(entryId: string): Promise<void> {
   const res = await fetch(
@@ -398,6 +423,7 @@ export async function fetchCandidateApplications(): Promise<
   return res.json();
 }
 
+
 export async function fetchAssessments(): Promise<AssessmentOut[]> {
   const res = await fetch(`${API_BASE}/api/assessments`, {
     cache: "no-store",
@@ -406,6 +432,7 @@ export async function fetchAssessments(): Promise<AssessmentOut[]> {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function fetchAssessment(id: string): Promise<AssessmentOut> {
   const res = await fetch(
@@ -419,6 +446,7 @@ export async function fetchAssessment(id: string): Promise<AssessmentOut> {
   return res.json();
 }
 
+
 export async function createAssessment(
   payload: AssessmentPayload
 ): Promise<AssessmentOut> {
@@ -430,6 +458,7 @@ export async function createAssessment(
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function updateAssessment(
   id: string,
@@ -446,6 +475,7 @@ export async function updateAssessment(
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function deleteAssessment(id: string): Promise<void> {
   const res = await fetch(
@@ -474,6 +504,7 @@ export async function generateAssessmentQuestions(
   return res.json();
 }
 
+
 export async function fetchCandidateAssessments(): Promise<
   CandidateAssignedAssessment[]
 > {
@@ -484,6 +515,7 @@ export async function fetchCandidateAssessments(): Promise<
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function fetchCandidateAssessmentDetail(
   assessmentId: string
@@ -499,6 +531,7 @@ export async function fetchCandidateAssessmentDetail(
   return res.json();
 }
 
+
 export async function startCandidateAssessment(
   assessmentId: string
 ): Promise<CandidateAssessmentAttemptPaper> {
@@ -512,6 +545,7 @@ export async function startCandidateAssessment(
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function submitCandidateAssessment(
   assessmentId: string,
@@ -529,6 +563,7 @@ export async function submitCandidateAssessment(
   return res.json();
 }
 
+
 export async function fetchEmailSettings(): Promise<EmailSettingsOut> {
   const res = await fetch(`${API_BASE}/api/settings/email`, {
     cache: "no-store",
@@ -537,6 +572,7 @@ export async function fetchEmailSettings(): Promise<EmailSettingsOut> {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function updateEmailSettings(
   email_enabled: boolean
@@ -550,6 +586,7 @@ export async function updateEmailSettings(
   return res.json();
 }
 
+
 export async function sendTestEmail(
   to_email?: string
 ): Promise<EmailTestResponse> {
@@ -562,6 +599,7 @@ export async function sendTestEmail(
   return res.json();
 }
 
+
 export async function fetchDocumentSystemKeys(): Promise<DocumentSystemKey[]> {
   const res = await fetch(`${API_BASE}/api/document-templates/system-keys`, {
     cache: "no-store",
@@ -570,6 +608,7 @@ export async function fetchDocumentSystemKeys(): Promise<DocumentSystemKey[]> {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function fetchHiredCandidates(): Promise<HiredCandidateOption[]> {
   const res = await fetch(
@@ -583,6 +622,7 @@ export async function fetchHiredCandidates(): Promise<HiredCandidateOption[]> {
   return res.json();
 }
 
+
 export async function fetchDocumentTemplates(): Promise<DocumentTemplateOut[]> {
   const res = await fetch(`${API_BASE}/api/document-templates`, {
     cache: "no-store",
@@ -591,6 +631,7 @@ export async function fetchDocumentTemplates(): Promise<DocumentTemplateOut[]> {
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function uploadDocumentTemplate(
   formData: FormData
@@ -603,6 +644,7 @@ export async function uploadDocumentTemplate(
   if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
+
 
 export async function deleteDocumentTemplate(id: string): Promise<void> {
   const res = await fetch(
@@ -642,3 +684,183 @@ export async function generateDocumentDownload(
   anchor.remove();
   URL.revokeObjectURL(objectUrl);
 }
+
+// ---------------------------------------------------------------------------
+// AI Interviews
+// ---------------------------------------------------------------------------
+
+export async function fetchAIInterviewConfigs(): Promise<AIInterviewConfigOut[]> {
+  const res = await fetch(`${API_BASE}/api/ai-interviews/configs`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function updateAIInterviewConfig(
+  jobId: string,
+  payload: AIInterviewConfigUpdatePayload
+): Promise<AIInterviewConfigOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/configs/${encodeURIComponent(jobId)}`,
+    {
+      method: "PUT",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function fetchAIInterviews(params?: {
+  job_id?: string;
+  status?: string;
+}): Promise<AIInterviewListResponse> {
+  const qs = new URLSearchParams();
+  if (params?.job_id) qs.set("job_id", params.job_id);
+  if (params?.status) qs.set("status", params.status);
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  const res = await fetch(`${API_BASE}/api/ai-interviews${query}`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function createAIInterview(
+  payload: AIInterviewCreatePayload
+): Promise<AIInterviewSessionOut> {
+  const res = await fetch(`${API_BASE}/api/ai-interviews`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function resendAIInterviewLink(
+  sessionId: string
+): Promise<AIInterviewSessionOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/${encodeURIComponent(sessionId)}/resend`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function moveAIInterviewToRound2(
+  sessionId: string
+): Promise<AIInterviewSessionOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/${encodeURIComponent(sessionId)}/move-round-2`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function deleteAIInterview(sessionId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/${encodeURIComponent(sessionId)}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+}
+
+export async function fetchCandidateAIInterviews(): Promise<AIInterviewRoomOut[]> {
+  const res = await fetch(`${API_BASE}/api/candidate/ai-interviews`, {
+    cache: "no-store",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function fetchAIInterviewRoom(
+  sessionId: string
+): Promise<AIInterviewRoomOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/room/${encodeURIComponent(sessionId)}`,
+    {
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function startAIInterviewRoom(
+  sessionId: string
+): Promise<AIInterviewRoomOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/room/${encodeURIComponent(sessionId)}/start`,
+    {
+      method: "POST",
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+
+export async function submitAIInterviewAnswer(
+  sessionId: string,
+  answer: string
+): Promise<AIInterviewRoomOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/room/${encodeURIComponent(sessionId)}/answer`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answer }),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function clarifyAIInterviewQuestion(
+  sessionId: string
+): Promise<AIInterviewRoomOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/room/${encodeURIComponent(sessionId)}/clarify`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+export async function endAIInterviewRoom(
+  sessionId: string
+): Promise<AIInterviewRoomOut> {
+  const res = await fetch(
+    `${API_BASE}/api/ai-interviews/room/${encodeURIComponent(sessionId)}/end`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
+}
+
+

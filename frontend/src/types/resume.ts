@@ -428,3 +428,130 @@ export interface DocumentGeneratePayload {
   pipeline_entry_id?: string | null;
   values: Record<string, string>;
 }
+
+export type AIInterviewDifficulty = "Junior" | "Mid-Level" | "Senior";
+export type AIInterviewStatus = "invited" | "in_progress" | "completed";
+
+export interface AIInterviewConfigOut {
+  job_id: string;
+  job_title: string;
+  department: string;
+  required_skills: string[];
+  enabled: boolean;
+  bot_persona: string;
+  difficulty: AIInterviewDifficulty;
+  num_questions: number;
+  duration_minutes: number;
+  passing_score: number;
+  focus_areas: string[];
+  custom_instructions: string;
+  updated_at: string;
+}
+
+export interface AIInterviewConfigUpdatePayload {
+  enabled: boolean;
+  bot_persona: string;
+  difficulty: AIInterviewDifficulty;
+  num_questions: number;
+  duration_minutes: number;
+  passing_score: number;
+  focus_areas: string[];
+  custom_instructions: string;
+}
+
+export interface AIInterviewQuestion {
+  id: string;
+  prompt: string;
+  topic: string;
+  expected_points: string[];
+}
+
+export interface AIInterviewMessage {
+  id: string;
+  sender: "bot" | "candidate";
+  content: string;
+  question_id?: string | null;
+  created_at: string;
+}
+
+export interface AIInterviewEvaluation {
+  overall_score: number;
+  technical_score: number;
+  communication_score: number;
+  problem_solving_score: number;
+  recommendation: string;
+  strengths: string[];
+  gaps: string[];
+  summary: string;
+  engine_used: string;
+}
+
+export interface AIInterviewSessionOut {
+  id: string;
+  job_id: string;
+  job_title: string;
+  candidate_name: string;
+  candidate_email: string;
+  application_id?: string | null;
+  resume_score?: number | null;
+  status: AIInterviewStatus;
+  ai_interview_score?: number | null;
+  recommendation: string;
+  moved_to_round_2: boolean;
+  bot_persona: string;
+  difficulty: AIInterviewDifficulty;
+  duration_minutes: number;
+  passing_score: number;
+  focus_areas: string[];
+  questions: AIInterviewQuestion[];
+  messages: AIInterviewMessage[];
+  current_question_index: number;
+  evaluation?: AIInterviewEvaluation | null;
+  invited_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  updated_at: string;
+}
+
+export interface AIInterviewListResponse {
+  invited_count: number;
+  in_progress_count: number;
+  completed_count: number;
+  total_count: number;
+  sessions: AIInterviewSessionOut[];
+}
+
+export interface AIInterviewCreatePayload {
+  job_id: string;
+  candidate_name: string;
+  candidate_email: string;
+  application_id?: string | null;
+  resume_score?: number | null;
+  resume_text?: string;
+  custom_focus_areas?: string[];
+  num_questions?: number;
+  difficulty?: AIInterviewDifficulty;
+}
+
+export interface AIInterviewRoomOut {
+  id: string;
+  job_id: string;
+  job_title: string;
+  candidate_name: string;
+  candidate_email: string;
+  status: AIInterviewStatus;
+  bot_persona: string;
+  difficulty: AIInterviewDifficulty;
+  duration_minutes: number;
+  total_questions: number;
+  current_question_index: number;
+  current_question_prompt?: string | null;
+  current_question_topic?: string | null;
+  messages: AIInterviewMessage[];
+  ai_interview_score?: number | null;
+  recommendation?: string | null;
+  evaluation?: AIInterviewEvaluation | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+}
+

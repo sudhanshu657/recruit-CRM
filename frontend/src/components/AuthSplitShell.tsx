@@ -84,6 +84,30 @@ export function AuthSplitShell({
           </div>
 
           {children}
+
+          <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
+            <p className="font-semibold text-slate-700">
+              Demo credentials (to explore):
+            </p>
+            <p className="mt-0.5">
+              <span className="font-medium text-slate-700">Recruiter:</span>{" "}
+              <code className="rounded bg-white px-1 py-0.5 text-slate-800">
+                oberoisudhanshu215@gmail.com
+              </code>
+            </p>
+            <p>
+              <span className="font-medium text-slate-700">Candidate:</span>{" "}
+              <code className="rounded bg-white px-1 py-0.5 text-slate-800">
+                deep@gmail.com
+              </code>
+            </p>
+            <p className="mt-0.5 text-slate-500">
+              Password for both:{" "}
+              <code className="rounded bg-white px-1 py-0.5 font-semibold text-slate-800">
+                123456
+              </code>
+            </p>
+          </div>
         </div>
       </div>
     </main>

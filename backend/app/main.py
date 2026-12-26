@@ -12,8 +12,16 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
-from . import auth, documents, mail, question_generator, resume_parser, scorer, storage
+from . import ai_interview, auth, documents, mail, question_generator, resume_parser, scorer, storage
 from .models import (
+    AIInterviewAnswerRequest,
+    AIInterviewConfigOut,
+    AIInterviewConfigUpdateRequest,
+    AIInterviewCreateRequest,
+    AIInterviewListResponse,
+    AIInterviewMessage,
+    AIInterviewRoomOut,
+    AIInterviewSessionOut,
     ApplicationOut,
     ApplicationSubmitResponse,
     AssessmentCreateRequest,
@@ -1043,3 +1051,408 @@ def generate_document_endpoint(
             "Content-Disposition": f'attachment; filename="{download_name}"',
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# AI Interviews (Admin Position Bot Config + Sessions + Candidate Interview Room)
+# ---------------------------------------------------------------------------
+
+
+def _to_room_out(s: AIInterviewSessionOut) -> AIInterviewRoomOut:
+    idx = s.current_question_index
+    cur_q = s.questions[idx] if 0 <= idx < len(s.questions) else None
+    return AIInterviewRoomOut(
+        id=s.id,
+        job_id=s.job_id,
+        job_title=s.job_title,
+        candidate_name=s.candidate_name,
+        candidate_email=s.candidate_email,
+        status=s.status,
+        bot_persona=s.bot_persona,
+        difficulty=s.difficulty,
+        duration_minutes=s.duration_minutes,
+        total_questions=len(s.questions),
+        current_question_index=s.current_question_index,
+        current_question_prompt=cur_q.prompt if cur_q else None,
+        current_question_topic=cur_q.topic if cur_q else None,
+        messages=s.messages,
+        ai_interview_score=s.ai_interview_score if s.status == "completed" else None,
+        recommendation=s.recommendation if s.status == "completed" else None,
+        evaluation=s.evaluation if s.status == "completed" else None,
+        started_at=s.started_at,
+        completed_at=s.completed_at,
+    )
+
+
+@app.get("/api/ai-interviews/configs", response_model=List[AIInterviewConfigOut])
+def get_ai_interview_configs(
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    return storage.list_ai_interview_configs()
+
+
+@app.put("/api/ai-interviews/configs/{job_id}", response_model=AIInterviewConfigOut)
+def update_ai_interview_config(
+    job_id: str,
+    payload: AIInterviewConfigUpdateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    job = storage.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return storage.upsert_ai_interview_config(job, payload)
+
+
+@app.get("/api/ai-interviews", response_model=AIInterviewListResponse)
+def list_ai_interviews(
+    job_id: Optional[str] = None,
+    status: Optional[str] = None,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    all_sessions = storage.list_ai_interview_sessions(job_id=job_id)
+    invited_count = sum(1 for s in all_sessions if s.status == "invited")
+    in_progress_count = sum(1 for s in all_sessions if s.status == "in_progress")
+    completed_count = sum(1 for s in all_sessions if s.status == "completed")
+
+    filtered = (
+        [s for s in all_sessions if s.status == status]
+        if status in ("invited", "in_progress", "completed")
+        else all_sessions
+    )
+    return AIInterviewListResponse(
+        invited_count=invited_count,
+        in_progress_count=in_progress_count,
+        completed_count=completed_count,
+        total_count=len(all_sessions),
+        sessions=filtered,
+    )
+
+
+@app.post("/api/ai-interviews", response_model=AIInterviewSessionOut, status_code=201)
+async def create_ai_interview(
+    payload: AIInterviewCreateRequest,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    job = storage.get_job(payload.job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    config = storage.get_ai_interview_config(job.id)
+    if not config:
+        raise HTTPException(status_code=404, detail="AI interview config not found.")
+
+    candidate_name = payload.candidate_name.strip()
+    candidate_email = payload.candidate_email.strip().lower()
+    resume_score = payload.resume_score
+    resume_text = payload.resume_text or ""
+
+    if payload.application_id:
+        apps = storage.list_applications_for_job(job.id)
+        matched_app = next((a for a in apps if a.id == payload.application_id), None)
+        if matched_app:
+            candidate_name = matched_app.full_name.strip()
+            candidate_email = matched_app.email.strip().lower()
+            resume_score = matched_app.match_score
+            if not resume_text and matched_app.extracted_text:
+                resume_text = matched_app.extracted_text
+
+    questions = await ai_interview.generate_interview_questions(
+        job=job,
+        config=config,
+        resume_text=resume_text,
+        override_focus_areas=payload.custom_focus_areas,
+        override_num_questions=payload.num_questions,
+        override_difficulty=payload.difficulty,
+    )
+
+    now = datetime.now(timezone.utc).isoformat()
+    focus = (
+        [s.strip() for s in payload.custom_focus_areas if s.strip()]
+        if payload.custom_focus_areas is not None
+        else list(config.focus_areas)
+    ) or list(job.required_skills[:5])
+
+    session = AIInterviewSessionOut(
+        id=f"aiint-{uuid.uuid4().hex[:10]}",
+        job_id=job.id,
+        job_title=job.title,
+        candidate_name=candidate_name,
+        candidate_email=candidate_email,
+        application_id=payload.application_id,
+        resume_score=resume_score,
+        status="invited",
+        ai_interview_score=None,
+        recommendation="Awaiting Response",
+        moved_to_round_2=False,
+        bot_persona=config.bot_persona,
+        difficulty=payload.difficulty or config.difficulty,
+        duration_minutes=config.duration_minutes,
+        passing_score=config.passing_score,
+        focus_areas=focus,
+        questions=questions,
+        messages=[],
+        current_question_index=0,
+        evaluation=None,
+        invited_at=now,
+        started_at=None,
+        completed_at=None,
+        updated_at=now,
+    )
+    return storage.save_ai_interview_session(session)
+
+
+@app.get("/api/ai-interviews/{session_id}", response_model=AIInterviewSessionOut)
+def get_ai_interview_detail(
+    session_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    return session
+
+
+@app.post("/api/ai-interviews/{session_id}/resend", response_model=AIInterviewSessionOut)
+def resend_ai_interview_link(
+    session_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    session.updated_at = datetime.now(timezone.utc).isoformat()
+    return storage.save_ai_interview_session(session)
+
+
+@app.post("/api/ai-interviews/{session_id}/move-round-2", response_model=AIInterviewSessionOut)
+def move_ai_interview_to_round_2(
+    session_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    session.moved_to_round_2 = True
+    session.updated_at = datetime.now(timezone.utc).isoformat()
+    return storage.save_ai_interview_session(session)
+
+
+@app.delete("/api/ai-interviews/{session_id}")
+def delete_ai_interview(
+    session_id: str,
+    _: UserOut = Depends(auth.require_recruiter),
+):
+    if not storage.delete_ai_interview_session(session_id):
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    return {"deleted": True, "id": session_id}
+
+
+@app.get("/api/candidate/ai-interviews", response_model=List[AIInterviewRoomOut])
+def get_candidate_ai_interviews(
+    current_user: UserOut = Depends(auth.require_candidate),
+):
+    email_low = current_user.email.strip().lower()
+    sessions = [
+        s for s in storage.list_ai_interview_sessions()
+        if s.candidate_email.strip().lower() == email_low
+    ]
+    return [_to_room_out(s) for s in sessions]
+
+
+@app.get("/api/ai-interviews/room/{session_id}", response_model=AIInterviewRoomOut)
+def get_ai_interview_room(session_id: str):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    return _to_room_out(session)
+
+
+@app.post("/api/ai-interviews/room/{session_id}/start", response_model=AIInterviewRoomOut)
+def start_ai_interview_room(session_id: str):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+
+    if session.status == "invited":
+        now = datetime.now(timezone.utc).isoformat()
+        session.status = "in_progress"
+        session.recommendation = "In Session"
+        session.started_at = now
+        session.updated_at = now
+        session.current_question_index = 0
+
+        if session.questions:
+            first_q = session.questions[0]
+            greeting = (
+                f"Hi {session.candidate_name}! I'm your AI {session.bot_persona} for the {session.job_title} position. "
+                f"We'll go through {len(session.questions)} questions together. Let's get started!\n\n"
+                f"Question 1 of {len(session.questions)}: {first_q.prompt}"
+            )
+            session.messages.append(
+                AIInterviewMessage(
+                    id=f"msg-{uuid.uuid4().hex[:8]}",
+                    sender="bot",
+                    content=greeting,
+                    question_id=first_q.id,
+                    created_at=now,
+                )
+            )
+        storage.save_ai_interview_session(session)
+
+    return _to_room_out(session)
+
+
+@app.post("/api/ai-interviews/room/{session_id}/answer", response_model=AIInterviewRoomOut)
+async def submit_ai_interview_answer(
+    session_id: str,
+    payload: AIInterviewAnswerRequest,
+):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    if session.status == "completed":
+        return _to_room_out(session)
+
+    now = datetime.now(timezone.utc).isoformat()
+    if session.status == "invited":
+        session.status = "in_progress"
+        session.started_at = now
+
+    q_idx = session.current_question_index
+    current_q = session.questions[q_idx] if q_idx < len(session.questions) else None
+
+    session.messages.append(
+        AIInterviewMessage(
+            id=f"msg-{uuid.uuid4().hex[:8]}",
+            sender="candidate",
+            content=payload.answer.strip(),
+            question_id=current_q.id if current_q else None,
+            created_at=now,
+        )
+    )
+
+    next_idx = q_idx + 1
+    if next_idx < len(session.questions):
+        next_q = session.questions[next_idx]
+        session.current_question_index = next_idx
+        session.recommendation = "In Session"
+        session.updated_at = now
+        session.messages.append(
+            AIInterviewMessage(
+                id=f"msg-{uuid.uuid4().hex[:8]}",
+                sender="bot",
+                content=(
+                    f"Thanks for sharing that! Let's move to the next question.\n\n"
+                    f"Question {next_idx + 1} of {len(session.questions)}: {next_q.prompt}"
+                ),
+                question_id=next_q.id,
+                created_at=now,
+            )
+        )
+    else:
+        job = storage.get_job(session.job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Associated job not found.")
+        evaluation = await ai_interview.evaluate_interview_session(
+            job=job,
+            questions=session.questions,
+            messages=session.messages,
+            passing_score=session.passing_score,
+        )
+        session.status = "completed"
+        session.current_question_index = len(session.questions)
+        session.ai_interview_score = evaluation.overall_score
+        session.recommendation = evaluation.recommendation
+        session.evaluation = evaluation
+        session.completed_at = now
+        session.updated_at = now
+        session.messages.append(
+            AIInterviewMessage(
+                id=f"msg-{uuid.uuid4().hex[:8]}",
+                sender="bot",
+                content=(
+                    f"Thank you, {session.candidate_name}! You've completed all {len(session.questions)} questions "
+                    f"for the {session.job_title} AI Interview. Your responses have been evaluated and shared with the hiring team."
+                ),
+                question_id=None,
+                created_at=now,
+            )
+        )
+
+    storage.save_ai_interview_session(session)
+    return _to_room_out(session)
+
+
+@app.post("/api/ai-interviews/room/{session_id}/clarify", response_model=AIInterviewRoomOut)
+def clarify_ai_interview_question(session_id: str):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    if session.status != "in_progress":
+        return _to_room_out(session)
+
+    idx = session.current_question_index
+    cur_q = session.questions[idx] if 0 <= idx < len(session.questions) else None
+    if not cur_q:
+        return _to_room_out(session)
+
+    now = datetime.now(timezone.utc).isoformat()
+    hints = ", ".join(cur_q.expected_points[:3]) if cur_q.expected_points else cur_q.topic
+    session.messages.append(
+        AIInterviewMessage(
+            id=f"msg-{uuid.uuid4().hex[:8]}",
+            sender="bot",
+            content=(
+                f"Of course! For this {cur_q.topic} question, feel free to focus on a concrete example "
+                f"from your past work—covering the context, key trade-offs ({hints}), and measurable outcome."
+            ),
+            question_id=cur_q.id,
+            created_at=now,
+        )
+    )
+    session.updated_at = now
+    storage.save_ai_interview_session(session)
+    return _to_room_out(session)
+
+
+@app.post("/api/ai-interviews/room/{session_id}/end", response_model=AIInterviewRoomOut)
+async def end_ai_interview_room(session_id: str):
+    session = storage.get_ai_interview_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="AI interview session not found.")
+    if session.status == "completed":
+        return _to_room_out(session)
+
+    job = storage.get_job(session.job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Associated job not found.")
+
+    now = datetime.now(timezone.utc).isoformat()
+    evaluation = await ai_interview.evaluate_interview_session(
+        job=job,
+        questions=session.questions,
+        messages=session.messages,
+        passing_score=session.passing_score,
+    )
+    session.status = "completed"
+    session.ai_interview_score = evaluation.overall_score
+    session.recommendation = evaluation.recommendation
+    session.evaluation = evaluation
+    session.completed_at = now
+    session.updated_at = now
+    session.messages.append(
+        AIInterviewMessage(
+            id=f"msg-{uuid.uuid4().hex[:8]}",
+            sender="bot",
+            content=(
+                f"Interview ended. Thank you, {session.candidate_name}! Your responses so far have been evaluated "
+                f"and recorded for the hiring team."
+            ),
+            question_id=None,
+            created_at=now,
+        )
+    )
+    storage.save_ai_interview_session(session)
+    return _to_room_out(session)
+
+

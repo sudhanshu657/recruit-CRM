@@ -7,8 +7,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const isAuthPage = pathname === "/login" || pathname === "/signup";
   const isFullScreenAttempt = Boolean(pathname?.endsWith("/attempt"));
+  const isAIInterviewRoom = Boolean(pathname?.startsWith("/ai-interview-room"));
 
-  if (isAuthPage || isFullScreenAttempt) {
+  if (isAuthPage || isFullScreenAttempt || isAIInterviewRoom) {
     return <div className="min-h-screen w-full bg-white">{children}</div>;
   }
 

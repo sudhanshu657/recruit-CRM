@@ -466,3 +466,131 @@ class DocumentTemplateOut(BaseModel):
 class DocumentGenerateRequest(BaseModel):
     pipeline_entry_id: Optional[str] = None
     values: Dict[str, str] = Field(default_factory=dict)
+
+
+AIInterviewDifficulty = Literal["Junior", "Mid-Level", "Senior"]
+AIInterviewStatus = Literal["invited", "in_progress", "completed"]
+
+
+class AIInterviewConfigBase(BaseModel):
+    enabled: bool = True
+    bot_persona: str = Field(default="Technical Screener", max_length=100)
+    difficulty: AIInterviewDifficulty = "Mid-Level"
+    num_questions: int = Field(default=5, ge=2, le=12)
+    duration_minutes: int = Field(default=20, ge=5, le=90)
+    passing_score: int = Field(default=70, ge=0, le=100)
+    focus_areas: List[str] = Field(default_factory=list)
+    custom_instructions: str = Field(default="", max_length=1500)
+
+
+class AIInterviewConfigUpdateRequest(AIInterviewConfigBase):
+    pass
+
+
+class AIInterviewConfigOut(AIInterviewConfigBase):
+    job_id: str
+    job_title: str
+    department: str = ""
+    required_skills: List[str] = Field(default_factory=list)
+    updated_at: str = ""
+
+
+class AIInterviewQuestion(BaseModel):
+    id: str
+    prompt: str
+    topic: str = "General"
+    expected_points: List[str] = Field(default_factory=list)
+
+
+class AIInterviewMessage(BaseModel):
+    id: str
+    sender: Literal["bot", "candidate"]
+    content: str
+    question_id: Optional[str] = None
+    created_at: str
+
+
+class AIInterviewEvaluation(BaseModel):
+    overall_score: int = Field(..., ge=0, le=100)
+    technical_score: int = Field(..., ge=0, le=100)
+    communication_score: int = Field(..., ge=0, le=100)
+    problem_solving_score: int = Field(..., ge=0, le=100)
+    recommendation: str
+    strengths: List[str] = Field(default_factory=list)
+    gaps: List[str] = Field(default_factory=list)
+    summary: str = ""
+    engine_used: str = "built-in-ai"
+
+
+class AIInterviewCreateRequest(BaseModel):
+    job_id: str
+    candidate_name: str = Field(..., min_length=2, max_length=160)
+    candidate_email: str = Field(..., min_length=3, max_length=200)
+    application_id: Optional[str] = None
+    resume_score: Optional[int] = Field(default=None, ge=0, le=100)
+    resume_text: str = ""
+    custom_focus_areas: Optional[List[str]] = None
+    num_questions: Optional[int] = Field(default=None, ge=2, le=12)
+    difficulty: Optional[AIInterviewDifficulty] = None
+
+
+class AIInterviewAnswerRequest(BaseModel):
+    answer: str = Field(..., min_length=1, max_length=5000)
+
+
+class AIInterviewSessionOut(BaseModel):
+    id: str
+    job_id: str
+    job_title: str
+    candidate_name: str
+    candidate_email: str
+    application_id: Optional[str] = None
+    resume_score: Optional[int] = None
+    status: AIInterviewStatus = "invited"
+    ai_interview_score: Optional[int] = None
+    recommendation: str = "Awaiting Response"
+    moved_to_round_2: bool = False
+    bot_persona: str = "Technical Screener"
+    difficulty: AIInterviewDifficulty = "Mid-Level"
+    duration_minutes: int = 20
+    passing_score: int = 70
+    focus_areas: List[str] = Field(default_factory=list)
+    questions: List[AIInterviewQuestion] = Field(default_factory=list)
+    messages: List[AIInterviewMessage] = Field(default_factory=list)
+    current_question_index: int = 0
+    evaluation: Optional[AIInterviewEvaluation] = None
+    invited_at: str
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    updated_at: str
+
+
+class AIInterviewListResponse(BaseModel):
+    invited_count: int = 0
+    in_progress_count: int = 0
+    completed_count: int = 0
+    total_count: int = 0
+    sessions: List[AIInterviewSessionOut] = Field(default_factory=list)
+
+
+class AIInterviewRoomOut(BaseModel):
+    id: str
+    job_id: str
+    job_title: str
+    candidate_name: str
+    candidate_email: str
+    status: AIInterviewStatus
+    bot_persona: str
+    difficulty: AIInterviewDifficulty
+    duration_minutes: int
+    total_questions: int
+    current_question_index: int
+    current_question_prompt: Optional[str] = None
+    current_question_topic: Optional[str] = None
+    messages: List[AIInterviewMessage] = Field(default_factory=list)
+    ai_interview_score: Optional[int] = None
+    recommendation: Optional[str] = None
+    evaluation: Optional[AIInterviewEvaluation] = None
+    started_at: Optional[str] = None
+    completed_at: Optional[str] = None
+
